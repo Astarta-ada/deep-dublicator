@@ -166,6 +166,7 @@ def test_scan_worker_exception(mocker):
 
 
 def test_apply_worker_rename(mocker):
+    mocker.patch("core.workers.preflight_action", return_value=[])
     mock_group = MagicMock()
     mock_group.selected_count.return_value = 1
     mock_group.get_selection.return_value = (Path("orig"), [Path("dup")])
@@ -184,6 +185,7 @@ def test_apply_worker_rename(mocker):
 
 
 def test_apply_worker_action(mocker):
+    mocker.patch("core.workers.preflight_action", return_value=[])
     mock_group = MagicMock()
     mock_group.selected_count.return_value = 1
     mock_group.get_selection.return_value = (Path("orig"), [Path("dup")])

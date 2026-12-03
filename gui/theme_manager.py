@@ -2,7 +2,7 @@
 
 import logging
 
-from PySide6.QtCore import QSettings, QObject, Signal
+from PySide6.QtCore import QSettings, QObject, Signal, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
@@ -34,8 +34,13 @@ class ThemeManager(QObject):
         super().__init__()
         self._settings = QSettings(ORG_NAME, APP_NAME)
         self._current = self._settings.value(SETTINGS_THEME_KEY, DEFAULT_THEME)
-        if self._current not in THEMES:
+        if self._current not in THEMES and self._current != "system":
             self._current = DEFAULT_THEME
+        app = QApplication.instance()
+        if app is not None:
+            hints = app.styleHints()
+            if hasattr(hints, "colorSchemeChanged"):
+                hints.colorSchemeChanged.connect(self._system_changed)
 
     # ---------- публичное API ----------
 
@@ -46,11 +51,11 @@ class ThemeManager(QObject):
 
     def available(self) -> dict[str, str]:
         """Возвращает словарь {ключ: человекочитаемое имя} для всех доступных тем."""
-        return {k: v["name"] for k, v in THEMES.items()}
+        return {"system": "Системная", **{k: v["name"] for k, v in THEMES.items()}}
 
     def apply(self, theme_key: str) -> None:
         """Применяет тему ко всему приложению и сохраняет выбор."""
-        if theme_key not in THEMES:
+        if theme_key not in THEMES and theme_key != "system":
             log.warning("Неизвестная тема: %s — пропускаю", theme_key)
             return
 
@@ -59,8 +64,13 @@ class ThemeManager(QObject):
             log.error("QApplication не создан — тема не применена")
             return
 
-        # 1. Применяем стили (один раз)
-        app.setStyleSheet(build_stylesheet(theme_key))
+        # Сохраняем выбор system, а не вычисленную палитру.
+        effective = theme_key
+        if theme_key == "system":
+            hints = app.styleHints()
+            scheme = hints.colorScheme() if hasattr(hints, "colorScheme") else None
+            effective = "dark" if scheme == Qt.ColorScheme.Dark else DEFAULT_THEME
+        app.setStyleSheet(build_stylesheet(effective))
         self._current = theme_key
 
         # 2. Обновляем иконку главного окна
@@ -75,6 +85,10 @@ class ThemeManager(QObject):
 
         # 4. Оповещаем подписчиков
         self.theme_changed.emit(theme_key)
+
+    def _system_changed(self, _scheme) -> None:
+        if self._current == "system":
+            self.apply("system")
 
     def apply_saved(self) -> None:
         """Применяет сохранённую тему при старте приложения."""

@@ -103,6 +103,17 @@ def test_init_and_ui(qtbot, mock_main_window):
     assert window.qt_log_handler is not None
 
 
+def test_change_language_requires_restart(qtbot, mock_main_window, mocker):
+    window = mock_main_window
+    qtbot.addWidget(window)
+    mocker.patch("gui.main_window.user_settings.get_language", return_value="ru")
+    save = mocker.patch("gui.main_window.user_settings.set_language")
+    message = mocker.patch("gui.main_window.QMessageBox.information")
+    window._set_language("en")
+    save.assert_called_once_with("en")
+    assert "перезапуска" in message.call_args.args[2]
+
+
 # ==========================================
 # 2. Тесты навигации и связей
 # ==========================================

@@ -7,6 +7,7 @@ import sys
 import shutil
 import json
 import tempfile
+import hashlib
 from pathlib import Path
 from send2trash import send2trash
 
@@ -205,10 +206,26 @@ def move_to_backup(
     except OSError:
         size = 0
 
-    try:
-        rel_path = duplicate.relative_to(base_root)
-    except ValueError:
-        rel_path = Path(duplicate.name)
+    if isinstance(base_root, (list, tuple)):
+        absolute = Path(os.path.abspath(duplicate))
+        matches = []
+        for root in base_root:
+            root = Path(os.path.abspath(root))
+            try:
+                relative = absolute.relative_to(root)
+                matches.append((root, relative))
+            except ValueError:
+                continue
+        if not matches:
+            raise ValueError(f"Файл вне корней сканирования: {duplicate}")
+        root, relative = max(matches, key=lambda pair: len(pair[0].parts))
+        root_id = hashlib.sha256(os.path.normcase(str(root)).encode("utf-8")).hexdigest()[:12]
+        rel_path = Path(f"root-{root_id}") / relative
+    else:
+        try:
+            rel_path = duplicate.relative_to(base_root)
+        except ValueError:
+            rel_path = Path(duplicate.name)
 
     dest = backup_dir / rel_path
     if dest.exists() or dest.is_symlink():
@@ -225,12 +242,13 @@ def move_to_backup(
 def rename_duplicates(
     original: Path, duplicates: list[Path], dry_run: bool = False,
     mode: str | None = None, snapshots: dict | None = None,
+    start_index: int = 1,
 ):  # -> tuple[int, list[tuple[Path, str]]]:
     """Переименовывает дубликаты, добавляя _copy1, _copy2 и т.д."""
     ok = 0
     errors = []
 
-    for i, dup in enumerate(duplicates, 1):
+    for i, dup in enumerate(duplicates, start_index):
         new_name = dup.with_name(f"{dup.stem}_copy{i}{dup.suffix}")
 
         try:
@@ -280,6 +298,15 @@ def undo_action(
 
             original_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(backup_path), str(original_path))
+
+        elif action == "delete_broken_link":
+            target = meta.get("target")
+            is_dir = meta.get("target_is_directory")
+            if not isinstance(target, str) or not target or not isinstance(is_dir, bool):
+                raise ValueError("Некорректные данные ссылки")
+            if os.path.lexists(original_path):
+                raise FileExistsError("По исходному пути уже существует файл.")
+            os.symlink(target, original_path, target_is_directory=is_dir)
 
         elif action == "rename":
             new_path = Path(meta.get("new_path", ""))

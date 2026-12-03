@@ -120,3 +120,37 @@ def scan_directory(
             log.warning("Нет доступа к директории %s: %s", directory, e)
 
     yield from _walk(root)
+
+
+def normalize_roots(roots: Iterable[Path], recursive: bool = True) -> list[Path]:
+    """Нормализует пути и исключает повторный обход пересекающихся корней."""
+    unique = {}
+    for root in roots:
+        # Разные записи корневой папки (включая симлинки) не должны
+        # заставлять повторно обрабатывать один и тот же файл.
+        path = Path(os.path.realpath(os.path.abspath(root)))
+        unique.setdefault(os.path.normcase(str(path)), path)
+    if not recursive:
+        return list(unique.values())
+    ordered = sorted(unique.values(), key=lambda p: len(p.parts))
+    result = []
+    keys = []
+    for path in ordered:
+        key = os.path.normcase(str(path))
+        if any(os.path.commonpath([key, parent]) == parent for parent in keys
+               if os.path.splitdrive(key)[0] == os.path.splitdrive(parent)[0]):
+            continue
+        result.append(path)
+        keys.append(key)
+    return result
+
+
+def scan_directories(roots: Iterable[Path], **kwargs) -> Iterable[Path]:
+    """Объединяет обход нескольких директорий без повторных путей."""
+    seen = set()
+    for root in normalize_roots(roots, recursive=kwargs.get("recursive", True)):
+        for path in scan_directory(root, **kwargs):
+            key = os.path.normcase(os.path.abspath(path))
+            if key not in seen:
+                seen.add(key)
+                yield path

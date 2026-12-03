@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QLabel,
     QLineEdit,
+    QInputDialog,
+    QListWidget,
     QCheckBox,
     QFileDialog,
     QComboBox,
@@ -39,7 +41,9 @@ from PySide6.QtWidgets import (
 
 from core.session import save_session, load_session, build_session_from_groups
 from core.file_validation import snapshot_file
-from core.reports import export_txt, export_html, export_deletion_list
+from core.broken_links import link_snapshot
+from core.scanner import normalize_roots
+from core.reports import export_txt, export_html, export_deletion_list, session_summary
 from core.workers import ScanWorker, ApplyWorker
 from gui.filter_panel import FilterPanel
 from gui.preview_panel import PreviewPanel
@@ -72,6 +76,7 @@ class ScanTab(QWidget):
         self.last_result = {}
         self._scan_mode = None
         self._scan_snapshots = None
+        self._scan_roots = []
         self._status = "Готово"
         self._sort_descending = True
         self._build_ui()
@@ -113,17 +118,30 @@ class ScanTab(QWidget):
         browse_btn.clicked.connect(self._browse)
         top.addWidget(browse_btn)
         settings.addLayout(top)
+        self.extra_roots = QListWidget()
+        self.extra_roots.setMaximumHeight(90)
+        settings.addWidget(self.extra_roots)
+        root_buttons = QHBoxLayout()
+        add_root = QPushButton("Добавить папку…")
+        add_root.clicked.connect(self._add_root)
+        remove_root = QPushButton("Убрать выбранную папку")
+        remove_root.clicked.connect(self._remove_root)
+        root_buttons.addWidget(add_root)
+        root_buttons.addWidget(remove_root)
+        root_buttons.addStretch()
+        settings.addLayout(root_buttons)
 
         # Режим и чекбоксы
         mode_row = QHBoxLayout()
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem("Точные дубликаты (Хеш)", "strict")
-        self.mode_combo.addItem("Похожие фото (pHash)", "similar_img")
-        self.mode_combo.addItem("Похожие видео", "similar_vid")
-        self.mode_combo.addItem("Аудио по тегам", "audio")
-        self.mode_combo.addItem("По имени файла", "name")
-        self.mode_combo.addItem("Мусорные файлы (Нули)", "zero")
-        self.mode_combo.addItem("🔗 Поиск ссылок (Links)", "links")
+        self.mode_combo.addItem(self.tr("Точные дубликаты (Хеш)"), "strict")
+        self.mode_combo.addItem(self.tr("Похожие фото (pHash)"), "similar_img")
+        self.mode_combo.addItem(self.tr("Похожие видео"), "similar_vid")
+        self.mode_combo.addItem(self.tr("Аудио по тегам"), "audio")
+        self.mode_combo.addItem(self.tr("По имени файла"), "name")
+        self.mode_combo.addItem(self.tr("Мусорные файлы (Нули)"), "zero")
+        self.mode_combo.addItem(self.tr("🔗 Поиск ссылок (Links)"), "links")
+        self.mode_combo.addItem(self.tr("Битые символические ссылки"), "broken_links")
         self.mode_combo.currentIndexChanged.connect(self._mode_changed)
 
         self.algorithm_combo = QComboBox()
@@ -185,10 +203,26 @@ class ScanTab(QWidget):
         # Фильтры
         self.filter_panel = FilterPanel()
         settings.addWidget(self.filter_panel)
+        profiles_row = QHBoxLayout()
+        self.profile_combo = QComboBox()
+        self.profile_combo.addItem("Выберите профиль", "")
+        for name in sorted(user_settings.get_scan_profiles()):
+            self.profile_combo.addItem(name, name)
+        save_profile = QPushButton("Сохранить профиль…")
+        save_profile.clicked.connect(self._save_profile)
+        load_profile = QPushButton("Загрузить профиль")
+        load_profile.clicked.connect(self._load_profile)
+        delete_profile = QPushButton("Удалить профиль")
+        delete_profile.clicked.connect(self._delete_profile)
+        profiles_row.addWidget(self.profile_combo)
+        profiles_row.addWidget(save_profile)
+        profiles_row.addWidget(load_profile)
+        profiles_row.addWidget(delete_profile)
+        settings.addLayout(profiles_row)
         root.addWidget(self.settings_widget)
 
         # --- Кнопка поиска (всегда на виду) ---
-        self.scan_btn = QPushButton("🔍  Найти дубликаты")
+        self.scan_btn = QPushButton(self.tr("🔍  Найти дубликаты"))
         self.scan_btn.setProperty("class", "primary")
         self.scan_btn.setMinimumHeight(44)
         self.scan_btn.setCursor(Qt.PointingHandCursor)
@@ -279,12 +313,12 @@ class ScanTab(QWidget):
         actions.setSpacing(8)
 
         self.action_combo = QComboBox()
-        self.action_combo.addItem("Удалить в корзину", "trash")
-        self.action_combo.addItem("Удалить навсегда", "delete")
-        self.action_combo.addItem("Заменить симлинком", "symlink")
-        self.action_combo.addItem("Заменить хардлинком", "hardlink")
-        self.action_combo.addItem("Переместить в бэкап…", "backup")
-        self.action_combo.addItem("Переименовать копии", "rename")
+        self.action_combo.addItem(self.tr("Удалить в корзину"), "trash")
+        self.action_combo.addItem(self.tr("Удалить навсегда"), "delete")
+        self.action_combo.addItem(self.tr("Заменить симлинком"), "symlink")
+        self.action_combo.addItem(self.tr("Заменить хардлинком"), "hardlink")
+        self.action_combo.addItem(self.tr("Переместить в бэкап…"), "backup")
+        self.action_combo.addItem(self.tr("Переименовать копии"), "rename")
 
         actions.addWidget(QLabel("Действие:"))
         actions.addWidget(self.action_combo)
@@ -307,6 +341,7 @@ class ScanTab(QWidget):
         em.addSeparator()
         em.addAction("📊 CSV-отчёт", self._exp_csv)
         em.addAction("📄 HTML-отчёт", self._exp_html)
+        em.addAction("📄 Текстовый отчёт", self._exp_report_txt)
         em.addAction("📋 Список на удаление (.txt)", self._exp_txt)
         em.addAction("💻 Скрипт для удаления (.bat)", self._exp_script)
         exp_btn.setMenu(em)
@@ -350,6 +385,91 @@ class ScanTab(QWidget):
         if d:
             self.path_edit.setText(d)
 
+    def _save_profile(self):
+        name, ok = QInputDialog.getText(self, "Профиль", "Название профиля:")
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        profiles = user_settings.get_scan_profiles()
+        if name in profiles and QMessageBox.question(
+            self, "Профиль", "Заменить существующий профиль?"
+        ) != QMessageBox.Yes:
+            return
+        profile = self.filter_panel.as_dict()
+        profile.update({"recursive": self.rec_cb.isChecked(), "cache": self.cache_cb.isChecked(),
+                        "mode": self.mode_combo.currentData(), "algorithm": self.algorithm_combo.currentData(),
+                        "globs": self.glob_edit.text(), "phash": self.phash_slider.value()})
+        user_settings.save_scan_profile(name, profile)
+        if self.profile_combo.findData(name) < 0:
+            self.profile_combo.addItem(name, name)
+        self.profile_combo.setCurrentIndex(self.profile_combo.findData(name))
+
+    def _load_profile(self):
+        profile = user_settings.get_scan_profiles().get(self.profile_combo.currentData())
+        if not profile:
+            return
+        try:
+            extensions = profile.get("extensions", [])
+            if not isinstance(extensions, list) or not all(isinstance(x, str) for x in extensions):
+                raise ValueError("extensions")
+            sizes = (int(profile.get("min_size", 1)), int(profile.get("max_size") or 0))
+            phash = int(profile.get("phash", 8))
+            if any(not 0 <= value <= 1_000_000_000 for value in sizes):
+                raise ValueError("size")
+            if sizes[1] and sizes[0] > sizes[1]:
+                raise ValueError("size range")
+            if not self.phash_slider.minimum() <= phash <= self.phash_slider.maximum():
+                raise ValueError("phash")
+            for key in ("include_empty", "recursive", "cache"):
+                if key in profile and not isinstance(profile[key], bool):
+                    raise ValueError(key)
+            if not isinstance(profile.get("globs", ""), str):
+                raise ValueError("globs")
+            combo_values = []
+            for combo, key in ((self.mode_combo, "mode"), (self.algorithm_combo, "algorithm")):
+                idx = combo.findData(profile.get(key))
+                if key in profile and idx < 0:
+                    raise ValueError(key)
+                combo_values.append((combo, idx))
+        except (TypeError, ValueError):
+            QMessageBox.warning(self, "Профиль", "Некорректные настройки профиля")
+            return
+        self.filter_panel.ext_edit.setText(", ".join(extensions))
+        self.filter_panel.min_size_spin.setValue(sizes[0])
+        self.filter_panel.max_size_spin.setValue(sizes[1])
+        self.filter_panel.include_empty_cb.setChecked(profile.get("include_empty", False))
+        self.rec_cb.setChecked(profile.get("recursive", True))
+        self.cache_cb.setChecked(profile.get("cache", True))
+        for combo, idx in combo_values:
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        self.glob_edit.setText(profile.get("globs", ""))
+        self.phash_slider.setValue(phash)
+
+    def _delete_profile(self):
+        name = self.profile_combo.currentData()
+        if not name:
+            return
+        if QMessageBox.question(self, "Профиль", f"Удалить профиль «{name}»?") != QMessageBox.Yes:
+            return
+        user_settings.delete_scan_profile(name)
+        self.profile_combo.removeItem(self.profile_combo.currentIndex())
+
+    def _add_root(self):
+        path = QFileDialog.getExistingDirectory(self, "Добавить папку")
+        if path:
+            self.extra_roots.addItem(path)
+
+    def _remove_root(self):
+        row = self.extra_roots.currentRow()
+        if row >= 0:
+            self.extra_roots.takeItem(row)
+
+    def _selected_roots(self):
+        paths = [self.path_edit.text().strip()]
+        paths.extend(self.extra_roots.item(i).text() for i in range(self.extra_roots.count()))
+        return [Path(p) for p in paths if p]
+
     def _start(self):
 
         # Если предыдущий поток еще работает - останавливаем его
@@ -357,12 +477,14 @@ class ScanTab(QWidget):
             self.worker.cancel()
             self.worker.wait()
 
-        p = Path(self.path_edit.text().strip())
-        if not p.is_dir():
+        roots = self._selected_roots()
+        if not roots or any(not p.is_dir() for p in roots):
             QMessageBox.warning(
-                self, "Ошибка", "Укажите существующую директорию"
+                self, "Ошибка", "Укажите существующие директории"
             )
             return
+        roots = normalize_roots(roots, recursive=self.rec_cb.isChecked())
+        self._scan_roots = roots
 
         self._clear()
         self.scan_btn.setEnabled(False)
@@ -389,7 +511,7 @@ class ScanTab(QWidget):
         self._scan_mode = self.mode_combo.currentData()
         self._scan_snapshots = None
         self.worker = ScanWorker(
-            p,
+            roots,
             self.rec_cb.isChecked(),
             self.filter_panel.get_min_size(),
             self.filter_panel.get_max_size(),
@@ -458,7 +580,10 @@ class ScanTab(QWidget):
         for paths in res.values():
             for path in paths:
                 try:
-                    self._scan_snapshots[str(path)] = snapshot_file(path)
+                    self._scan_snapshots[str(path)] = (
+                        link_snapshot(path) if self._scan_mode == "broken_links"
+                        else snapshot_file(path)
+                    )
                 except (OSError, ValueError):
                     pass
 
@@ -474,6 +599,9 @@ class ScanTab(QWidget):
         self._status = f"Найдено групп: {len(res)}, файлов: {sum(len(v) for v in res.values())}"
         self.status.setText(self._status)
         self._populate(res)
+        summary = session_summary(self._get_sess())
+        self._status += f" | возможная экономия: {human_size(summary['potential_savings'])}"
+        self.status.setText(self._status)
 
         # --- АВТОСОХРАНЕНИЕ ---
         QTimer.singleShot(1000, self._do_autosave)
@@ -513,6 +641,8 @@ class ScanTab(QWidget):
                 c = "🗑 Мусорные файлы"
             elif h == "LINKS":
                 c = "🔗 Ссылки на файл"
+            elif h == "BROKEN_LINKS":
+                c = "🔗 Битые ссылки"
             else:
                 c = get_category(paths[0].suffix)
             cats.setdefault(c, []).append((h, paths))
@@ -559,17 +689,18 @@ class ScanTab(QWidget):
         def add_chunk(start_idx):
             for i in range(start_idx, min(start_idx + 50, len(groups_data))):
                 h, paths = groups_data[i]
-                size_str = (
-                    human_size(paths[0].stat().st_size) if paths else "?"
-                )
+                try:
+                    size_str = human_size(paths[0].lstat().st_size) if paths else "?"
+                except OSError:
+                    size_str = "?"
                 group_item = DuplicateItem(
                     f"Группа ({len(paths)} шт) — {size_str}", is_group=True
                 )
                 group_item.hash_key = h
                 for j, p in enumerate(paths):
                     file_item = DuplicateItem(str(p), path=p)
-                    file_item.setData(j == 0, ROLE_IS_ORIGINAL)
-                    file_item.setData(j != 0, ROLE_IS_CHECKED)
+                    file_item.setData(j == 0 and h != "BROKEN_LINKS", ROLE_IS_ORIGINAL)
+                    file_item.setData(j != 0 or h == "BROKEN_LINKS", ROLE_IS_CHECKED)
                     group_item.appendRow(file_item)
                 cat_item.appendRow(group_item)
 
@@ -744,7 +875,9 @@ class ScanTab(QWidget):
                         orig = f.path
                     elif f.data(ROLE_IS_CHECKED):
                         targets.append(f.path)
-                if orig and targets:
+                if self._scan_mode == "broken_links" and targets:
+                    groups_to_process.append((None, targets))
+                elif orig and targets:
                     groups_to_process.append((orig, targets))
 
         if not groups_to_process:
@@ -758,7 +891,10 @@ class ScanTab(QWidget):
                 "В сессии нет данных проверки файлов. Выполните поиск заново.",
             )
             return
-        if not dry and self._scan_mode != "strict":
+        if self._scan_mode == "broken_links" and act != "delete":
+            QMessageBox.warning(self, "Битые ссылки", "Выберите удаление навсегда; восстановление доступно в истории.")
+            return
+        if not dry and self._scan_mode not in ("strict", "broken_links"):
             if QMessageBox.question(
                 self, "Неточное совпадение",
                 "Файлы найдены не по полному содержимому и могут различаться. Продолжить?",
@@ -809,10 +945,14 @@ class ScanTab(QWidget):
 
         adapted_groups = [DummyGroup(o, t) for o, t in groups_to_process]
 
+        roots = self._scan_roots or self._selected_roots()
+        backup_root = roots[0] if len(roots) == 1 else roots
         self.apply_worker = ApplyWorker(
-            adapted_groups, act, bkp, Path(self.path_edit.text()), dry,
+            adapted_groups, act, bkp, backup_root, dry,
             mode=self._scan_mode, snapshots=self._scan_snapshots,
         )
+        self._preflight_warnings = []
+        self.apply_worker.warning.connect(self._preflight_warnings.append)
         self.apply_worker.progress.connect(
             lambda cur, tot: self.progress.setValue(int(100 * cur / tot))
         )
@@ -831,8 +971,8 @@ class ScanTab(QWidget):
         if not self.apply_worker.dry_run:
             remaining = {}
             for key, paths in self._collect_results().items():
-                existing = [p for p in paths if p.exists()]
-                if len(existing) > 1:
+                existing = [p for p in paths if p.exists() or p.is_symlink()]
+                if len(existing) >= (1 if key == "BROKEN_LINKS" else 2):
                     remaining[key] = existing
             self._populate(remaining, keep_orig=True)
 
@@ -842,6 +982,10 @@ class ScanTab(QWidget):
             msg += f"\nОшибок: {len(errors)}"
             for p, e in errors[:5]:
                 msg += f"\n  {p}: {e}"
+        warnings = getattr(self, "_preflight_warnings", [])
+        if warnings:
+            msg += f"\nПредупреждений предварительной проверки: {len(warnings)}"
+            msg += "\n" + "\n".join(warnings[:5])
         QMessageBox.information(self, "Готово", msg)
 
     def _collect_results(self):
@@ -869,6 +1013,7 @@ class ScanTab(QWidget):
         return build_session_from_groups(
             self._collect_results(), self.path_edit.text(), filters,
             empty_hash_keys={EMPTY_FILE_HASH},
+            root_dirs=[str(p) for p in (self._scan_roots or self._selected_roots())],
         )
 
     def _save_sess(self):
@@ -883,12 +1028,16 @@ class ScanTab(QWidget):
     def _restore_session_data(self, session):
         self._scan_mode = session.filters.get("scan_mode")
         self._scan_snapshots = session.filters.get("file_snapshots")
-        self.path_edit.setText(session.root_scan_dir)
+        roots = session.root_scan_dirs or ([session.root_scan_dir] if session.root_scan_dir else [])
+        self._scan_roots = [Path(p) for p in roots]
+        self.path_edit.setText(roots[0] if roots else "")
+        self.extra_roots.clear()
+        self.extra_roots.addItems(roots[1:])
         result = {}
         for group in session.groups:
-            entries = [f for f in group.files if Path(f.path).exists()]
+            entries = [f for f in group.files if Path(f.path).exists() or Path(f.path).is_symlink()]
             entries.sort(key=lambda f: not f.is_original)
-            if len(entries) > 1:
+            if len(entries) >= (1 if group.hash_key == "BROKEN_LINKS" else 2):
                 result[group.hash_key] = [Path(f.path) for f in entries]
         return result
 
@@ -932,6 +1081,13 @@ class ScanTab(QWidget):
         )
         if p:
             export_html(self._get_sess(), Path(p))
+
+    def _exp_report_txt(self):
+        p, _ = QFileDialog.getSaveFileName(
+            self, "Текстовый отчёт", "report.txt", "*.txt"
+        )
+        if p:
+            export_txt(self._get_sess(), Path(p))
 
     def _exp_txt(self):
         p, _ = QFileDialog.getSaveFileName(

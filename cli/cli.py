@@ -5,12 +5,13 @@ import logging
 import sys
 from pathlib import Path
 
-from core.scanner import scan_directory, normalize_extensions
+from core.scanner import scan_directory, scan_directories, normalize_extensions, normalize_roots
 from core.duplicate_finder import find_duplicates
 from core.reports import export_html, export_txt
 from core.session import build_session_from_groups
 from core.file_ops import apply_action_to_group
 from core.file_validation import snapshot_file
+from core.preflight import preflight_action
 from utils.config import EMPTY_FILE_HASH
 from utils.helpers import human_size, parse_size_string
 
@@ -33,7 +34,9 @@ def run(argv):
         prog="duplicate-finder --cli",
         description="Поиск дубликатов файлов в командной строке.",
     )
-    parser.add_argument("path", help="директория для сканирования")
+    parser.add_argument("path", nargs="?", help="директория для сканирования")
+    parser.add_argument("--path", dest="paths", action="append", default=[],
+                        help="дополнительная директория (можно повторять)")
     parser.add_argument(
         "--no-recursive", action="store_true", help="не заходить в подпапки"
     )
@@ -80,10 +83,16 @@ def run(argv):
 
     args = parser.parse_args(argv)
 
-    root = Path(args.path)
-    if not root.is_dir():
-        print(f"Ошибка: не директория: {root}", file=sys.stderr)
+    roots = [Path(p) for p in ([args.path] if args.path else []) + args.paths]
+    if not roots:
+        print("Ошибка: укажите хотя бы одну директорию", file=sys.stderr)
         return 2
+    for root in roots:
+        if not root.is_dir():
+            print(f"Ошибка: не директория: {root}", file=sys.stderr)
+            return 2
+    roots = normalize_roots(roots, recursive=not args.no_recursive)
+    root = roots[0]
 
     try:
         min_size = _safe_parse_size(args.min_size, default=1)
@@ -102,16 +111,11 @@ def run(argv):
     extensions = normalize_extensions(args.ext)
 
     # 1. Сканирование
-    print(f"Сканирую {root} …")
-    files = list(
-        scan_directory(
-            root,
-            recursive=not args.no_recursive,
-            min_size=min_size,
-            max_size=max_size,
-            extensions=extensions,
-        )
-    )
+    print(f"Сканирую {', '.join(map(str, roots))} …")
+    scan_options = dict(recursive=not args.no_recursive, min_size=min_size,
+                        max_size=max_size, extensions=extensions)
+    files = list(scan_directory(root, **scan_options) if len(roots) == 1
+                 else scan_directories(roots, **scan_options))
     print(f"Найдено {len(files)} файлов. Ищу дубликаты …")
 
     # 2. Поиск дубликатов
@@ -183,6 +187,7 @@ def run(argv):
         session = build_session_from_groups(
             groups=shown,
             root_dir=str(root),
+            root_dirs=[str(p) for p in roots],
             filters={
                 "extensions": sorted(extensions),
                 "min_size": min_size,
@@ -228,25 +233,25 @@ def run(argv):
 
         ok_sum, err_sum = 0, 0
         for h, paths in shown.items():
-            original, targets = paths[0], paths[1:]
-            ok, errors = apply_action_to_group(
-                original,
-                targets,
-                args.apply,
-                dry_run=args.dry_run,
-                mode="strict",
-                snapshots=snapshots,
-            )
-            ok_sum += ok
-            err_sum += len(errors)
-
-            # Поддерживаем оба формата: (path, msg) и просто str
-            for item in errors:
-                if isinstance(item, tuple) and len(item) == 2:
-                    p, msg = item
-                    print(f"  Ошибка: {p}: {msg}", file=sys.stderr)
-                else:
-                    print(f"  Ошибка: {item}", file=sys.stderr)
+            original = paths[0]
+            for target in paths[1:]:
+                try:
+                    for warning in preflight_action(target, args.apply):
+                        print(f"  Предупреждение: {target}: {warning}", file=sys.stderr)
+                    ok, errors = apply_action_to_group(
+                        original, [target], args.apply, dry_run=args.dry_run,
+                        mode="strict", snapshots=snapshots,
+                    )
+                except (OSError, ValueError) as exc:
+                    ok, errors = 0, [(target, str(exc))]
+                ok_sum += ok
+                err_sum += len(errors)
+                for item in errors:
+                    if isinstance(item, tuple) and len(item) == 2:
+                        p, msg = item
+                        print(f"  Ошибка: {p}: {msg}", file=sys.stderr)
+                    else:
+                        print(f"  Ошибка: {item}", file=sys.stderr)
 
         prefix = "[DRY-RUN] " if args.dry_run else ""
         print(f"{prefix}Обработано: {ok_sum}, ошибок: {err_sum}")

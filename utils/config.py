@@ -9,7 +9,7 @@ from PySide6.QtCore import QStandardPaths, QCoreApplication
 # ==========================================
 
 APP_NAME = "Duplicate Finder"
-APP_VERSION = "0.7.3.1"
+APP_VERSION = "0.8.0"
 ORG_NAME = "Aleksander Diuzhev"
 
 # инициализируем метаданные до запроса путей QStandardPaths
@@ -108,4 +108,4 @@ DEFAULT_EXCLUDE_DIRS = {
 # Формат сессий
 # ==========================================
 SESSION_EXT = ".dupsession.json"
-SESSION_VERSION = 1
+SESSION_VERSION = 2

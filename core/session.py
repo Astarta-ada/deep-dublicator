@@ -46,7 +46,8 @@ class Session:
     version: int = SESSION_VERSION
     created_at: str = ""
     created_by: str = ""
-    root_scan_dir: str = ""
+    root_scan_dir: str = ""  # Совместимость API с однокорневыми клиентами.
+    root_scan_dirs: list[str] = field(default_factory=list)
     filters: dict = field(default_factory=dict)
     groups: list[DuplicateGroup] = field(default_factory=list)
 
@@ -56,7 +57,7 @@ class Session:
             "version": self.version,
             "created_at": self.created_at,
             "created_by": self.created_by,
-            "root_scan_dir": self.root_scan_dir,
+            "root_scan_dirs": self.root_scan_dirs or ([self.root_scan_dir] if self.root_scan_dir else []),
             "filters": self.filters,
             "groups": [
                 {
@@ -71,7 +72,7 @@ class Session:
 
     @classmethod
     def from_dict(cls, data: dict):  # -> "Session":
-        if data.get("version") != SESSION_VERSION:
+        if data.get("version") not in (1, SESSION_VERSION):
             raise ValueError(
                 f"Несовместимая версия сессии: {data.get('version')}, "
                 f"ожидается {SESSION_VERSION}"
@@ -85,11 +86,18 @@ class Session:
             )
             for g in data.get("groups", [])
         ]
+        roots = data.get("root_scan_dirs")
+        if roots is None:
+            legacy_root = data.get("root_scan_dir", "")
+            roots = [legacy_root] if legacy_root else []
+        if not isinstance(roots, list) or not all(isinstance(p, str) for p in roots):
+            raise ValueError("Некорректный список директорий сессии")
         return cls(
-            version=data["version"],
+            version=SESSION_VERSION,
             created_at=data.get("created_at", ""),
             created_by=data.get("created_by", ""),
-            root_scan_dir=data.get("root_scan_dir", ""),
+            root_scan_dir=roots[0] if roots else "",
+            root_scan_dirs=roots,
             filters=data.get("filters", {}),
             groups=groups,
         )
@@ -122,6 +130,7 @@ def build_session_from_groups(
     filters: dict,
     empty_hash_keys: Optional[set[str]] = None,
     created_by: str = "",
+    root_dirs: Optional[list[str]] = None,
 ):  # -> Session:
     """
     Собирает Session из результата find_duplicates() или из виджетов интерфейса.
@@ -135,7 +144,7 @@ def build_session_from_groups(
         files: list[FileEntry] = []
         for i, p in enumerate(paths):
             try:
-                st = p.stat()
+                st = p.lstat() if h == "BROKEN_LINKS" else p.stat()
             except OSError:
                 continue
             files.append(
@@ -143,7 +152,7 @@ def build_session_from_groups(
                     path=str(p),
                     size=st.st_size,
                     mtime=st.st_mtime,
-                    is_original=(i == 0),
+                    is_original=(i == 0 and h != "BROKEN_LINKS"),
                     is_empty=(st.st_size == 0),
                 )
             )
@@ -164,7 +173,8 @@ def build_session_from_groups(
         version=SESSION_VERSION,
         created_at=datetime.now().isoformat(timespec="seconds"),
         created_by=created_by or getpass.getuser(),
-        root_scan_dir=root_dir,
+        root_scan_dir=(root_dirs[0] if root_dirs else root_dir),
+        root_scan_dirs=list(root_dirs) if root_dirs is not None else ([root_dir] if root_dir else []),
         filters=filters,
         groups=entries,
     )

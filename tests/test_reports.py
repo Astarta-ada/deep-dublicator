@@ -84,7 +84,7 @@ def test_export_txt(sample_session, tmp_path):
     # Проверяем заголовки
     assert "Отчёт о дубликатах файлов" in content
     assert "Автор: TestUser" in content
-    assert "Директория: C:/test" in content
+    assert "Директории: C:/test" in content
 
     # Проверяем группы и пометки
     assert "Группа #1 — 2 файлов, 1.0 KB каждый" in content

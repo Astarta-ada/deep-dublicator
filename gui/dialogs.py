@@ -206,8 +206,8 @@ class HistoryDialog(QDialog):
         action = data[2]
         is_undone = data[6]
 
-        # Отменять можно только backup и rename, и если еще не отменено
-        can_undo = action in ("backup", "rename") and not is_undone
+        # Поддерживаются восстановление бэкапа, имени и битой ссылки.
+        can_undo = action in ("backup", "rename", "delete_broken_link") and not is_undone
         self.btn_undo.setEnabled(can_undo)
 
     def _do_undo(self):

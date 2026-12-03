@@ -21,15 +21,16 @@
 
 ## Этап 2. i18n и мульти-пути — v0.8.0
 
-- [ ] 2.1 i18n: `self.tr()`, lupdate/lrelease в CI, QTranslator, `translations/ru.ts`.
-- [ ] 2.2 Переключатель RU/EN и настройка `ui/language`.
-- [ ] 2.3 Multi-root: `scan_directories(roots)`, миграция `root_scan_dirs`, повторяемый `--path` с совместимостью CLI.
-- [ ] 2.4 Поиск битых ссылок и удаление симлинка с undo.
-- [ ] 2.5 Авто-тема через `QStyleHints.colorSchemeChanged`.
-- [ ] 2.6 Профили сканирования в QSettings.
-- [ ] 2.7 Итоговый отчёт сессии и `export_session_json`.
-- [ ] 2.8 Preflight: права, свободное место и открытые файлы через psutil.
-- [ ] 2.9 Пофайловый прогресс `ApplyWorker`.
+- [x] 2.1 Каркас i18n: `tr()`, lupdate/lrelease в CI, QTranslator, каталоги `translations/app_ru.ts` и `app_en.ts`.
+- [x] 2.2 Переключатель RU/EN и настройка `ui/language`; English — неполная версия до этапа 8, смена после перезапуска.
+- [x] 2.3 Multi-root: `scan_directories(roots)`, миграция `root_scan_dirs`, повторяемый `--path` с совместимостью CLI.
+- [x] 2.4 Поиск битых ссылок и удаление симлинка с undo.
+- [x] 2.5 Авто-тема через `QStyleHints.colorSchemeChanged`.
+- [x] 2.6 Профили сканирования в QSettings.
+- [x] 2.7 Итоговый отчёт сессии и `export_session_json`.
+- [x] 2.8 Preflight: права, свободное место и открытые файлы через psutil (проверка может быть неполной из-за прав доступа).
+- [x] 2.9 Пофайловый прогресс `ApplyWorker`.
+- [ ] 2.10 Подтвердить тесты и сборки CI на Windows, Linux и macOS.
 
 ## Этап 3. Рефакторинг — v0.8.x
 

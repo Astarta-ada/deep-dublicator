@@ -14,7 +14,7 @@ from PySide6.QtCore import (
     QThreadPool,
 )
 
-from core.scanner import scan_directory
+from core.scanner import scan_directory, scan_directories
 from core.duplicate_finder import (
     find_duplicates,
     find_similar_images,
@@ -25,6 +25,8 @@ from core.duplicate_finder import (
     find_links_to_file,
 )
 from core.file_ops import apply_action_to_group, rename_duplicates
+from core.broken_links import find_broken_links, delete_broken_link
+from core.preflight import preflight_action
 from utils.config import DEFAULT_HASH_WORKERS
 from utils.helpers import get_dir_stats, format_date
 from core.hasher import hash_file
@@ -80,18 +82,22 @@ class ScanWorker(QThread):
             if self._is_cancelled:
                 return
             self.progress_msg.emit("Сканирование директории…")
-            is_links = self.mode == "links"
+            is_links = self.mode in ("links", "broken_links")
 
             files = []
-            for f in scan_directory(
-                self.root,
-                self.recursive,
-                self.min_size,
-                self.max_size,
-                self.extensions,
-                exclude_globs=self.globs,
-                include_links=is_links,
-            ):
+            roots = list(self.root) if isinstance(self.root, (list, tuple)) else [self.root]
+            if len(roots) == 1:
+                iterator = scan_directory(
+                    roots[0], self.recursive, self.min_size, self.max_size,
+                    self.extensions, exclude_globs=self.globs, include_links=is_links,
+                )
+            else:
+                iterator = scan_directories(
+                    roots, recursive=self.recursive, min_size=self.min_size,
+                    max_size=self.max_size, extensions=self.extensions,
+                    exclude_globs=self.globs, include_links=is_links,
+                )
+            for f in iterator:
                 if self._is_cancelled:
                     self.progress_msg.emit("Отменено.")
                     return
@@ -134,6 +140,8 @@ class ScanWorker(QThread):
                 res = find_by_name(files)
             elif self.mode == "zero":
                 res = find_zero_fill_files(files)
+            elif self.mode == "broken_links":
+                res = find_broken_links(files)
             elif self.mode == "links":
                 if not self.target_file or not self.target_file.exists():
                     raise ValueError(
@@ -154,6 +162,7 @@ class ApplyWorker(QThread):
     """Фоновый поток для удаления/замены файлов, чтобы интерфейс не зависал."""
 
     progress = Signal(int, int)
+    warning = Signal(str)
     finished_ok = Signal(int, list)
 
     def __init__(self, groups, action, backup_dir, base_root, dry_run,
@@ -178,27 +187,33 @@ class ApplyWorker(QThread):
             if not targets:
                 continue
 
-            if self.action == "rename":
-                a, b = rename_duplicates(
-                    o, targets, self.dry_run, mode=self.mode,
-                    snapshots=self.snapshots,
-                )
-            else:
-                a, b = apply_action_to_group(
-                    o,
-                    targets,
-                    self.action,
-                    self.backup_dir,
-                    self.base_root,
-                    self.dry_run,
-                    mode=self.mode,
-                    snapshots=self.snapshots,
-                )
-
-            total_ok += a
-            all_errors.extend(b)
-            processed += len(targets)
-            self.progress.emit(processed, total_targets)
+            for index, target in enumerate(targets, 1):
+                try:
+                    for message in preflight_action(target, self.action, self.backup_dir):
+                        self.warning.emit(f"{target}: {message}")
+                    if self.mode == "broken_links":
+                        if self.action != "delete":
+                            raise ValueError("Для битых ссылок выберите удаление с восстановлением через историю")
+                        delete_broken_link(target, (self.snapshots or {}).get(str(target)), self.dry_run)
+                        a, b = 1, []
+                    elif self.action == "rename":
+                        a, b = rename_duplicates(
+                            o, [target], self.dry_run, mode=self.mode,
+                            snapshots=self.snapshots, start_index=index,
+                        )
+                    else:
+                        a, b = apply_action_to_group(
+                            o, [target], self.action, self.backup_dir,
+                            self.base_root, self.dry_run, mode=self.mode,
+                            snapshots=self.snapshots,
+                        )
+                except Exception as exc:
+                    log.exception("Ошибка предварительной проверки или обработки %s", target)
+                    a, b = 0, [(target, str(exc))]
+                total_ok += a
+                all_errors.extend(b)
+                processed += 1
+                self.progress.emit(processed, total_targets)
 
         self.finished_ok.emit(total_ok, all_errors)
 

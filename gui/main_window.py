@@ -108,11 +108,11 @@ class MainWindow(QMainWindow):
         self.logs_tab = LogsTab()
 
         self.pages = [
-            ("🔍 Поиск дубликатов", self.scan_tab),
-            ("📊 Анализ диска", self.disk_tab),
-            ("🐷 Большие файлы", self.hogs_tab),
-            ("🧹 Очистка мусора", self.junk_tab),
-            ("📝 Логи", self.logs_tab),
+            (self.tr("🔍 Поиск дубликатов"), self.scan_tab),
+            (self.tr("📊 Анализ диска"), self.disk_tab),
+            (self.tr("🐷 Большие файлы"), self.hogs_tab),
+            (self.tr("🧹 Очистка мусора"), self.junk_tab),
+            (self.tr("📝 Логи"), self.logs_tab),
         ]
 
         for name, widget in self.pages:
@@ -158,17 +158,17 @@ class MainWindow(QMainWindow):
         mb = self.menuBar()
 
         # Файл
-        fm = mb.addMenu("Файл")
-        fm.addAction("Выход", self.close)
+        fm = mb.addMenu(self.tr("Файл"))
+        fm.addAction(self.tr("Выход"), self.close)
 
         # Инструменты
-        tm = mb.addMenu("Инструменты")
-        tm.addAction("Очистка кэшей и мусора", self._goto_junk_cleaner)
-        tm.addAction("История операций", lambda: HistoryDialog(self).exec())
+        tm = mb.addMenu(self.tr("Инструменты"))
+        tm.addAction(self.tr("Очистка кэшей и мусора"), self._goto_junk_cleaner)
+        tm.addAction(self.tr("История операций"), lambda: HistoryDialog(self).exec())
 
         # Вид (Темы)
-        vm = mb.addMenu("Вид")
-        theme_menu = vm.addMenu("Тема")
+        vm = mb.addMenu(self.tr("Вид"))
+        theme_menu = vm.addMenu(self.tr("Тема"))
         tmgr = ThemeManager.instance()
         grp = QActionGroup(self)
         for k, n in tmgr.available().items():
@@ -177,9 +177,28 @@ class MainWindow(QMainWindow):
             grp.addAction(a)
             theme_menu.addAction(a)
 
+        # Язык применяется при следующем запуске, чтобы не потерять состояние вкладок.
+        language_menu = vm.addMenu(self.tr("Язык"))
+        self.language_actions = QActionGroup(self)
+        for code, label in (("ru", "Русский"), ("en", "English (preview)")):
+            action = QAction(label, self, checkable=True,
+                             checked=user_settings.get_language() == code)
+            action.triggered.connect(lambda _, lang=code: self._set_language(lang))
+            self.language_actions.addAction(action)
+            language_menu.addAction(action)
+
         # --- Справка ---
-        help_menu = mb.addMenu("Справка")
-        help_menu.addAction("О программе", lambda: AboutDialog(self).exec())
+        help_menu = mb.addMenu(self.tr("Справка"))
+        help_menu.addAction(self.tr("О программе"), lambda: AboutDialog(self).exec())
+
+    def _set_language(self, language):
+        if language == user_settings.get_language():
+            return
+        user_settings.set_language(language)
+        QMessageBox.information(
+            self, self.tr("Язык"),
+            self.tr("Язык изменится после перезапуска приложения. Перевод English пока неполный."),
+        )
 
     def _jump_dups(self, path: str):
         """Переход с вкладки анализа диска на поиск дубликатов по пути."""

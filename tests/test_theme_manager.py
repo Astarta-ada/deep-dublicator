@@ -68,8 +68,9 @@ def test_available_themes(mock_settings):
     available = tm.available()
 
     assert isinstance(available, dict)
-    assert len(available) == len(THEMES)
+    assert len(available) == len(THEMES) + 1
     assert "dark" in available
+    assert "system" in available
 
 
 def test_apply_theme(mock_settings, mocker):
@@ -111,6 +112,21 @@ def test_apply_no_qapp(mock_settings, mocker):
     tm.apply("dark")
 
     assert mock_log.called
+
+
+def test_system_theme_tracks_system_only_when_selected(mock_settings, mocker):
+    tm = ThemeManager.instance()
+    apply_style = mocker.patch.object(QApplication.instance(), "setStyleSheet")
+    tm.apply("system")
+    assert tm.current == "system"
+    assert mock_settings.return_value.setValue.call_args.args == ("ui/theme", "system")
+    apply_style.reset_mock()
+    tm._system_changed(None)
+    assert apply_style.called
+    tm.apply("dark")
+    apply_style.reset_mock()
+    tm._system_changed(None)
+    apply_style.assert_not_called()
 
 
 def test_apply_saved(mock_settings, mocker):

@@ -13,6 +13,7 @@ from utils.logging_setup import setup_logging
 from utils.settings import _settings
 from gui.main_window import MainWindow
 from gui.theme_manager import ThemeManager
+from gui.i18n import install_saved_translation
 from utils.config import APP_NAME, ORG_NAME, get_resource_path
 
 
@@ -67,6 +68,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
+    translator = install_saved_translation(app)
     icon_path = get_resource_path("assets/logo.png")
     app.setWindowIcon(QIcon(str(icon_path)))
 

@@ -61,6 +61,14 @@ jobs:
         run: |
           python -c "import PySide6, PIL, pillow_heif, pypdfium2, rawpy, cv2, mutagen; print('All imports OK')"
 
+      - name: 🌐 Проверка каталогов перевода
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/deepdublicator-translations"
+          cp translations/*.ts "$RUNNER_TEMP/deepdublicator-translations/"
+          pyside6-lupdate gui/*.py -no-obsolete -ts "$RUNNER_TEMP/deepdublicator-translations/app_ru.ts" "$RUNNER_TEMP/deepdublicator-translations/app_en.ts"
+          pyside6-lrelease "$RUNNER_TEMP/deepdublicator-translations/app_ru.ts" "$RUNNER_TEMP/deepdublicator-translations/app_en.ts"
+
       - name: 🔎 Ruff
         run: ruff check .
 
@@ -145,6 +153,9 @@ jobs:
           done
           iconutil -c icns "$ICONSET" -o assets/logo.icns
 
+      - name: 🌐 Компиляция переводов
+        run: pyside6-lrelease translations/app_ru.ts translations/app_en.ts
+
       - name: 🏗️ Build with PyInstaller
         shell: bash
         run: |
@@ -159,6 +170,7 @@ jobs:
             --hidden-import "mutagen" \
             --hidden-import "cli.cli" \
             --add-data "assets${{ matrix.separator }}assets" \
+            --add-data "translations${{ matrix.separator }}translations" \
             --add-data "cli${{ matrix.separator }}cli" \
             --add-data "core${{ matrix.separator }}core" \
             --add-data "gui${{ matrix.separator }}gui" \

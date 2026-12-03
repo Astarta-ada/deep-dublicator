@@ -29,7 +29,7 @@ def test_constants_values():
     assert CHUNK_SIZE == 65536
     assert EMPTY_FILE_HASH == "EMPTY"
     assert SESSION_EXT == ".dupsession.json"
-    assert SESSION_VERSION == 1
+    assert SESSION_VERSION == 2
 
 
 def test_default_exclude_dirs():

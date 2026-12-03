@@ -60,17 +60,19 @@ class DuplicateDelegate(QStyledItemDelegate):
         elif option.state & QStyle.State_Selected:
             painter.fillRect(option.rect, option.palette.highlight())
 
-        # Радиокнопка (Оригинал)
-        radio_opt = QStyleOptionButton()
-        radio_opt.rect = option.rect.adjusted(
-            4, 0, -option.rect.width() + 30, 0
-        )
-        radio_opt.state = QStyle.State_Enabled | (
-            QStyle.State_On if is_orig else QStyle.State_Off
-        )
-        QApplication.style().drawControl(
-            QStyle.CE_RadioButton, radio_opt, painter
-        )
+        # У битых ссылок нет оригинала: все элементы можно удалить.
+        broken_links = getattr(item.parent(), "hash_key", None) == "BROKEN_LINKS"
+        if not broken_links:
+            radio_opt = QStyleOptionButton()
+            radio_opt.rect = option.rect.adjusted(
+                4, 0, -option.rect.width() + 30, 0
+            )
+            radio_opt.state = QStyle.State_Enabled | (
+                QStyle.State_On if is_orig else QStyle.State_Off
+            )
+            QApplication.style().drawControl(
+                QStyle.CE_RadioButton, radio_opt, painter
+            )
 
         # Чекбокс (Дубликат)
         check_opt = QStyleOptionButton()
@@ -108,6 +110,8 @@ class DuplicateDelegate(QStyledItemDelegate):
             # Клик по радиокнопке (Оригинал)
             if 4 <= x_pos <= 30:
                 parent = item.parent()
+                if getattr(parent, "hash_key", None) == "BROKEN_LINKS":
+                    return True
                 if parent and parent.rowCount() > 0:
                     # Снимаем галочки и оригинал со всех файлов в группе
                     for row in range(parent.rowCount()):

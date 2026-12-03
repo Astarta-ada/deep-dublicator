@@ -5,10 +5,30 @@ import html
 import logging
 from pathlib import Path
 
-from core.session import Session
+from core.session import Session, save_session
 from utils.helpers import human_size
 
 log = logging.getLogger(__name__)
+
+
+def session_summary(session: Session) -> dict:
+    """Итоги по всем группам сессии, независимо от состояния UI."""
+    return {
+        "roots": session.root_scan_dirs or ([session.root_scan_dir] if session.root_scan_dir else []),
+        "groups": len(session.groups),
+        "files": sum(len(group.files) for group in session.groups),
+        # Битые ссылки не содержат данные цели, их размер не означает экономию.
+        "potential_savings": sum(
+            entry.size for group in session.groups
+            if group.hash_key != "BROKEN_LINKS"
+            for entry in group.files if not entry.is_original
+        ),
+    }
+
+
+def export_session_json(session: Session, path: Path):
+    """Экспортирует совместимую с приложением JSON-сессию."""
+    save_session(session, path)
 
 
 def export_txt(session: Session, path: Path):  # -> None:
@@ -17,9 +37,11 @@ def export_txt(session: Session, path: Path):  # -> None:
         "Отчёт о дубликатах файлов",
         f"Дата: {session.created_at}",
         f"Автор: {session.created_by}",
-        f"Директория: {session.root_scan_dir}",
+        f"Директории: {', '.join(session.root_scan_dirs or ([session.root_scan_dir] if session.root_scan_dir else []))}",
         f"Фильтры: {session.filters}",
         f"Групп: {len(session.groups)}",
+        f"Файлов: {session_summary(session)['files']}",
+        f"Возможная экономия: {human_size(session_summary(session)['potential_savings'])}",
         "=" * 70,
         "",
     ]
@@ -86,9 +108,11 @@ def export_html(session: Session, path: Path):  # -> None:
 <p>
 <b>Дата:</b> {html.escape(session.created_at)}<br>
 <b>Автор:</b> {html.escape(session.created_by)}<br>
-<b>Директория:</b> <code>{html.escape(session.root_scan_dir)}</code><br>
+<b>Директории:</b> <code>{html.escape(', '.join(session.root_scan_dirs or ([session.root_scan_dir] if session.root_scan_dir else [])))}</code><br>
 <b>Фильтры:</b> {html.escape(str(session.filters))}<br>
-<b>Групп:</b> {len(session.groups)}
+<b>Групп:</b> {len(session.groups)}<br>
+<b>Файлов:</b> {session_summary(session)['files']}<br>
+<b>Возможная экономия:</b> {human_size(session_summary(session)['potential_savings'])}
 </p>
 <hr>
 {''.join(rows)}

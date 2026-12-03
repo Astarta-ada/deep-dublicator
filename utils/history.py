@@ -78,6 +78,18 @@ def log_action(
         log.error("Не удалось записать действие в историю: %s", e)
 
 
+def log_action_required(action: str, path: str, size: int, meta: str) -> int:
+    """Запись перед обратимой операцией: ошибка БД запрещает операцию."""
+    init_db()
+    with contextlib.closing(sqlite3.connect(DB_PATH)) as conn:
+        with conn:
+            cursor = conn.execute(
+                "INSERT INTO actions (timestamp, action, path, size, meta) VALUES (?, ?, ?, ?, ?)",
+                (datetime.now().isoformat(timespec="seconds"), action, path, size, meta),
+            )
+            return cursor.lastrowid
+
+
 def get_history():  # -> list[tuple[str, str, str, int]]:
     """
     Возвращает последние 500 записей из истории.
