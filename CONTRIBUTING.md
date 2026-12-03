@@ -37,6 +37,10 @@ Pull Request делаются в ветку `develop`.
 python -m venv .venv
 source .venv/bin/activate  # или .venv\Scripts\activate на Windows
 pip install -r requirements-dev.txt
-pytest tests/ -q```
+ruff check .
+pytest tests/ -q --cov=core --cov=gui --cov=cli --cov=utils --cov=main --cov-report=term-missing --cov-fail-under=85
+```
+
+Для тестов GUI установите `QT_QPA_PLATFORM=offscreen`. Проверка Ruff пока охватывает синтаксис и неопределённые имена; её набор правил задан в `pyproject.toml`.
 
 

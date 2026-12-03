@@ -148,7 +148,7 @@ def test_clean_temp_files(junk_tab, tmp_path, mocker):
     assert not file1.exists()
     assert junk_tab.list_widget.count() == 0
     # Проверяем сообщение (5 байт = 5.0 B)
-    assert "Освобождено места: 5.0 B" in mock_info.call_args[0][2]
+    assert "Удалено файлов на: 5.0 B" in mock_info.call_args[0][2]
 
 
 def test_clean_cache_folder(junk_tab, tmp_path, mocker):

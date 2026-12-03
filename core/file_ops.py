@@ -6,6 +6,7 @@ import os
 import sys
 import shutil
 import json
+import tempfile
 from pathlib import Path
 from send2trash import send2trash
 
@@ -17,6 +18,7 @@ except ImportError:
     HAS_PSUTIL = False
 
 from utils.history import log_action, mark_as_undone
+from core.file_validation import files_equal, validate_action
 
 log = logging.getLogger(__name__)
 
@@ -100,27 +102,35 @@ def _safe_create_link(
             "Оригинал и дубликат указывают на один и тот же файл."
         )
 
+    if link_type not in ("Symlink", "Hardlink"):
+        raise ValueError(f"Неизвестный тип ссылки: {link_type}")
+    if not files_equal(original, duplicate):
+        raise ValueError("Нельзя заменить ссылкой файлы с разным содержимым")
     size = duplicate.stat().st_size
-    tmp_name = duplicate.with_name(f"{duplicate.name}.tmp_link")
-    bak_name = duplicate.with_name(f"{duplicate.name}.bak_link")
+    # Атомарно создаём собственную директорию на том же диске. Старые .bak_link
+    # и .tmp_link никогда не трогаем, а чужие имена не используем.
+    work_dir = Path(
+        tempfile.mkdtemp(prefix=".deepdublicator-link-", dir=duplicate.parent)
+    )
+    tmp_name = work_dir / "link"
+    bak_name = work_dir / "backup"
 
-    # Удаляем старый временный файл, если остался от предыдущих сбоев
-    for stale in (tmp_name, bak_name):
-        if stale.exists() or stale.is_symlink():
-            stale.unlink()
+    def remove_work_dir():
+        try:
+            work_dir.rmdir()  # Не удаляем непустую директорию с возможным бэкапом.
+        except OSError:
+            log.warning("Остались данные операции замены: %s", work_dir)
+
     # 1. Создаём ссылку во временном имени
     try:
         if link_type == "Symlink":
             _check_symlink_rights()
             os.symlink(target, tmp_name)
-        elif link_type == "Hardlink":
-            os.link(target, tmp_name)
         else:
-            raise ValueError(f"Неизвестный тип ссылки: {link_type}")
+            os.link(target, tmp_name)
     except OSError as e:
         log.error("Не удалось создать %s: %s", link_type, e)
-        if tmp_name.exists() or tmp_name.is_symlink():
-            tmp_name.unlink()
+        remove_work_dir()
         raise OSError(
             f"Ошибка создания {link_type} (возможно, файлы на разных дисках): {e}"
         )
@@ -131,13 +141,16 @@ def _safe_create_link(
     except Exception as e:
         if tmp_name.exists() or tmp_name.is_symlink():
             tmp_name.unlink()
+        remove_work_dir()
         raise OSError(f"Не удалось переименовать дубликат: {e}")
 
     try:
         tmp_name.rename(duplicate)
     except Exception as e:
-        # Откат: возвращаем оригинальный дубликат на место
+        # Не перезаписываем чужой файл, появившийся во время операции.
         try:
+            if duplicate.exists() or duplicate.is_symlink():
+                raise FileExistsError(f"Путь занят: {duplicate}")
             bak_name.rename(duplicate)
         except Exception:
             log.critical(
@@ -150,6 +163,7 @@ def _safe_create_link(
                 tmp_name.unlink()
         except OSError:
             pass
+        remove_work_dir()
 
         raise OSError(f"Не удалось завершить замену: {e}")
 
@@ -158,6 +172,7 @@ def _safe_create_link(
         bak_name.unlink()
     except OSError:
         pass
+    remove_work_dir()
 
     log.info("%s: %s → %s", link_type, duplicate, target)
     log_action(link_type.lower(), str(duplicate), size)
@@ -196,6 +211,8 @@ def move_to_backup(
         rel_path = Path(duplicate.name)
 
     dest = backup_dir / rel_path
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(f"Путь бэкапа уже занят: {dest}")
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     shutil.move(str(duplicate), str(dest))
@@ -206,7 +223,8 @@ def move_to_backup(
 
 
 def rename_duplicates(
-    original: Path, duplicates: list[Path], dry_run: bool = False
+    original: Path, duplicates: list[Path], dry_run: bool = False,
+    mode: str | None = None, snapshots: dict | None = None,
 ):  # -> tuple[int, list[tuple[Path, str]]]:
     """Переименовывает дубликаты, добавляя _copy1, _copy2 и т.д."""
     ok = 0
@@ -215,12 +233,15 @@ def rename_duplicates(
     for i, dup in enumerate(duplicates, 1):
         new_name = dup.with_name(f"{dup.stem}_copy{i}{dup.suffix}")
 
-        if dry_run:
-            log.info("[DRY-RUN] Переименовать: %s -> %s", dup, new_name)
-            ok += 1
-            continue
-
         try:
+            if mode is not None:
+                validate_action(original, dup, "rename", mode, snapshots)
+            if new_name.exists() or new_name.is_symlink():
+                raise FileExistsError(f"Путь уже занят: {new_name}")
+            if dry_run:
+                log.info("[DRY-RUN] Переименовать: %s -> %s", dup, new_name)
+                ok += 1
+                continue
             size = dup.stat().st_size
             dup.rename(new_name)
             meta = json.dumps({"new_path": str(new_name)})
@@ -297,6 +318,8 @@ def apply_action_to_group(
     backup_dir: Path | None = None,
     base_root: Path | None = None,
     dry_run: bool = False,
+    mode: str = "strict",
+    snapshots: dict | None = None,
 ):  # -> tuple[int, list[tuple[Path, str]]]:
     """
     Применяет действие ко всем дубликатам в группе.
@@ -317,6 +340,7 @@ def apply_action_to_group(
             pass
 
         try:
+            validate_action(original, dup, action, mode, snapshots)
             if action == "delete":
                 delete_file(dup, use_trash=False, dry_run=dry_run)
             elif action == "trash":

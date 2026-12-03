@@ -10,6 +10,7 @@ from core.duplicate_finder import find_duplicates
 from core.reports import export_html, export_txt
 from core.session import build_session_from_groups
 from core.file_ops import apply_action_to_group
+from core.file_validation import snapshot_file
 from utils.config import EMPTY_FILE_HASH
 from utils.helpers import human_size, parse_size_string
 
@@ -208,6 +209,13 @@ def run(argv):
 
     # 6. Применение действий
     if args.apply:
+        snapshots = {}
+        for paths in shown.values():
+            for path in paths:
+                try:
+                    snapshots[str(path)] = snapshot_file(path)
+                except (OSError, ValueError):
+                    pass  # Операция откажет для файлов без снимка.
         if not args.yes and not args.dry_run:
             try:
                 ans = input("Применить действие? (yes/no): ").strip().lower()
@@ -226,6 +234,8 @@ def run(argv):
                 targets,
                 args.apply,
                 dry_run=args.dry_run,
+                mode="strict",
+                snapshots=snapshots,
             )
             ok_sum += ok
             err_sum += len(errors)

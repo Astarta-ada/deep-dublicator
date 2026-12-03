@@ -1,5 +1,4 @@
 import os
-import shutil
 import logging
 from pathlib import Path
 from PySide6.QtCore import Qt
@@ -129,72 +128,50 @@ class JunkCleanerTab(QWidget):
         cleaned_size = 0
         errors = []
 
-        for i in range(self.list_widget.count()):
+        def remove_path(path):
+            nonlocal cleaned_size
+            try:
+                st = path.lstat()
+                if path.is_symlink() or not path.is_dir():
+                    path.unlink()
+                    cleaned_size += st.st_size
+                    return
+                with os.scandir(path) as entries:
+                    children = [Path(entry.path) for entry in entries]
+                for child in children:
+                    remove_path(child)
+                path.rmdir()
+            except OSError as exc:
+                log.error("Ошибка очистки %s: %s", path, exc)
+                errors.append(f"{path}: {exc}")
+
+        # Сохраняем неотмеченные и не полностью очищенные категории в списке.
+        for i in reversed(range(self.list_widget.count())):
             item = self.list_widget.item(i)
-            if item.checkState() == Qt.Checked:
-                name, path = item.data(Qt.UserRole)
-                try:
-                    # Считаем размер перед удалением
-                    if name.startswith("Python Cache") or name.startswith(
-                        "Node.js"
-                    ):
-                        for p in path.split("\n"):
-                            for root, _, files in os.walk(p):
-                                for f in files:
-                                    try:
-                                        cleaned_size += os.path.getsize(
-                                            os.path.join(root, f)
-                                        )
-                                    except:
-                                        pass
-                    elif "Temp" in name or "Cache" in name:
-                        for root, _, files in os.walk(path):
-                            for f in files:
-                                try:
-                                    cleaned_size += os.path.getsize(
-                                        os.path.join(root, f)
-                                    )
-                                except:
-                                    pass
+            if item.checkState() != Qt.Checked:
+                continue
+            name, paths = item.data(Qt.UserRole)
+            before_errors = len(errors)
+            for raw_path in paths.split("\n"):
+                path = Path(raw_path)
+                if "Temp" in name:
+                    try:
+                        with os.scandir(path) as entries:
+                            children = [Path(entry.path) for entry in entries]
+                        for child in children:
+                            remove_path(child)
+                    except OSError as exc:
+                        errors.append(f"{path}: {exc}")
+                else:
+                    remove_path(path)
+            if len(errors) == before_errors:
+                self.list_widget.takeItem(i)
 
-                    # Удаление
-                    if "Temp" in name:
-                        for f in os.listdir(path):
-                            fp = os.path.join(path, f)
-                            try:
-                                if os.path.isfile(fp):
-                                    os.remove(fp)
-                                else:
-                                    shutil.rmtree(fp)
-                            except:
-                                pass
-
-                    elif name.startswith("Python Cache") or name.startswith(
-                        "Node.js"
-                    ):
-                        for p in path.split("\n"):
-                            shutil.rmtree(p, ignore_errors=True)
-
-                    elif "Cache" in name:
-                        if os.path.exists(path):
-                            shutil.rmtree(path, ignore_errors=True)
-
-                    else:
-                        for p in path.split("\n"):
-                            shutil.rmtree(p, ignore_errors=True)
-
-                except Exception as e:
-                    log.error(f"Ошибка очистки {name}: {e}")
-                    errors.append(str(e))
-
-        self.list_widget.clear()
-
-        msg = f"Выбранный мусор успешно удален.\nОсвобождено места: {human_size(cleaned_size)}"
+        msg = f"Удалено файлов на: {human_size(cleaned_size)}"
         if errors:
-            msg += f"\n\nОшибки при удалении некоторых файлов:\n" + "\n".join(
+            msg += "\n\nОшибки при удалении некоторых файлов:\n" + "\n".join(
                 errors[:5]
             )
-
         QMessageBox.information(self, "Готово", msg)
         self.status.setText("Готово к работе")
 

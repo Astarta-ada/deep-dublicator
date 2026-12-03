@@ -190,9 +190,11 @@ def test_safe_create_link_same_file(mocker, files):
 
 
 def test_safe_create_link_tmp_exists(mocker, mock_log_action, files):
-    """Покрывает удаление старого временного файла и успешное создание."""
+    """Чужие файлы с прежними временными именами остаются нетронутыми."""
     tmp_link = files[1].with_name(f"{files[1].name}.tmp_link")
-    tmp_link.touch()  # Создаем фейковый временный файл
+    bak_link = files[1].with_name(f"{files[1].name}.bak_link")
+    tmp_link.write_text("temporary user data")
+    bak_link.write_text("backup user data")
 
     mocker.patch("os.path.samefile", return_value=False)
     mocker.patch("core.file_ops._check_symlink_rights")
@@ -200,7 +202,8 @@ def test_safe_create_link_tmp_exists(mocker, mock_log_action, files):
     mocker.patch("pathlib.Path.rename")
 
     _safe_create_link(files[0], files[1], "Symlink", dry_run=False)
-    assert not tmp_link.exists()  # Должен быть удален
+    assert tmp_link.read_text() == "temporary user data"
+    assert bak_link.read_text() == "backup user data"
 
 
 def test_safe_create_link_unknown_type(mocker, files):
@@ -278,24 +281,31 @@ def test_move_to_backup_dry_run(mocker, files, tmp_path):
 def test_move_to_backup_stat_error(mock_log_action, mocker, files, tmp_path):
     real_stat = Path.stat
 
-    def fake_stat(self):
+    def fake_stat(self, *args, **kwargs):
         if self == files[1]:
             raise OSError
-        return real_stat(self)
+        return real_stat(self, *args, **kwargs)
 
     mocker.patch("pathlib.Path.stat", fake_stat)
     mocker.patch("shutil.move")
-    move_to_backup(tmp_path, files[1], tmp_path, dry_run=False)
+    move_to_backup(tmp_path / "backup", files[1], tmp_path, dry_run=False)
 
 
 def test_move_to_backup_relative_error(
     mock_log_action, mocker, files, tmp_path
 ):
     """Покрывает except ValueError при relative_to (файл вне base_root)."""
-    mocker.patch("pathlib.Path.relative_to", side_effect=ValueError)
+    original_relative_to = Path.relative_to
+
+    def relative_to(path, *args, **kwargs):
+        if path == files[1]:
+            raise ValueError
+        return original_relative_to(path, *args, **kwargs)
+
+    mocker.patch("pathlib.Path.relative_to", relative_to)
     mock_move = mocker.patch("shutil.move")
 
-    move_to_backup(tmp_path, files[1], tmp_path, dry_run=False)
+    move_to_backup(tmp_path / "backup", files[1], tmp_path, dry_run=False)
     assert mock_move.called
 
 

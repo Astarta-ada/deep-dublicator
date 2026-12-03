@@ -276,6 +276,8 @@ def test_apply_success(scan_tab, mocker):
     res = {"h1": [Path("f1.txt"), Path("f2.txt")]}
     scan_tab._populate(res)
     scan_tab._on_category_expanded(scan_tab.model.item(0, 0).index())
+    scan_tab._scan_mode = "strict"
+    scan_tab._scan_snapshots = {}
 
     mock_worker = mocker.patch("gui.scan_tab.ApplyWorker")
     mocker.patch(

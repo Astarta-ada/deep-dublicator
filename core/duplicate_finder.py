@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Iterable, Callable, Optional
 from core.hasher import hash_file
 from core.hash_cache import HashCache, _NoCache
+from core.file_validation import snapshot_file
 from utils.config import EMPTY_FILE_HASH, DEFAULT_HASH_WORKERS
 from utils.constants import (
     IMAGE_EXTS,
@@ -294,12 +295,20 @@ def find_zero_fill_files(files: list[Path]):  # -> dict[str, list[Path]]:
     zero_files = []
     for f in files:
         try:
-            if f.stat().st_size < 1024 * 1024:
-                continue  # pragma: no cover
+            before = snapshot_file(f)
+            if before[2] < 1024 * 1024:
+                continue
             with open(f, "rb") as fh:
-                if all(b == 0 for b in fh.read(8192)):
-                    zero_files.append(f)
-        except OSError:
+                st = os.fstat(fh.fileno())
+                if (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns) != before[:4]:
+                    continue
+                is_zero = all(
+                    not any(chunk)
+                    for chunk in iter(lambda: fh.read(1024 * 1024), b"")
+                )
+            if is_zero and snapshot_file(f) == before:
+                zero_files.append(f)
+        except (OSError, ValueError):
             continue
     return {"ZERO_FILL": zero_files} if len(zero_files) > 1 else {}
 

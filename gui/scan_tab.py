@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 
 from core.session import save_session, load_session, build_session_from_groups
+from core.file_validation import snapshot_file
 from core.reports import export_txt, export_html, export_deletion_list
 from core.workers import ScanWorker, ApplyWorker
 from gui.filter_panel import FilterPanel
@@ -69,6 +70,8 @@ class ScanTab(QWidget):
         self.apply_worker = None
         # self.groups = []
         self.last_result = {}
+        self._scan_mode = None
+        self._scan_snapshots = None
         self._status = "Готово"
         self._sort_descending = True
         self._build_ui()
@@ -383,6 +386,8 @@ class ScanTab(QWidget):
         if hasattr(main_win, "start_tray_spinner"):
             main_win.start_tray_spinner()
 
+        self._scan_mode = self.mode_combo.currentData()
+        self._scan_snapshots = None
         self.worker = ScanWorker(
             p,
             self.rec_cb.isChecked(),
@@ -449,6 +454,13 @@ class ScanTab(QWidget):
         self.progress.hide()
         self.scan_btn.setEnabled(True)
         self.last_result = res
+        self._scan_snapshots = {}
+        for paths in res.values():
+            for path in paths:
+                try:
+                    self._scan_snapshots[str(path)] = snapshot_file(path)
+                except (OSError, ValueError):
+                    pass
 
         main_win = self.window()
         if hasattr(main_win, "stop_tray_spinner"):
@@ -476,13 +488,7 @@ class ScanTab(QWidget):
             return
         try:
             s = load_session(AUTOSAVE_FILE)
-            res = {
-                g.hash_key: [
-                    Path(f.path) for f in g.files if Path(f.path).exists()
-                ]
-                for g in s.groups
-            }
-            res = {k: v for k, v in res.items() if len(v) > 1}
+            res = self._restore_session_data(s)
 
             if res:
                 self._status = f"Восстановлено из кэша: {len(res)} групп"
@@ -559,6 +565,7 @@ class ScanTab(QWidget):
                 group_item = DuplicateItem(
                     f"Группа ({len(paths)} шт) — {size_str}", is_group=True
                 )
+                group_item.hash_key = h
                 for j, p in enumerate(paths):
                     file_item = DuplicateItem(str(p), path=p)
                     file_item.setData(j == 0, ROLE_IS_ORIGINAL)
@@ -694,7 +701,7 @@ class ScanTab(QWidget):
 
         sorted_res = dict(
             sorted(
-                self.last_result.items(),
+                self._collect_results().items(),
                 key=get_savings,
                 reverse=self._sort_descending,
             )
@@ -745,6 +752,18 @@ class ScanTab(QWidget):
                 self, "Ничего не выбрано", "Отметьте файлы для обработки."
             )
             return
+        if not self._scan_mode or not isinstance(self._scan_snapshots, dict):
+            QMessageBox.warning(
+                self, "Требуется сканирование",
+                "В сессии нет данных проверки файлов. Выполните поиск заново.",
+            )
+            return
+        if not dry and self._scan_mode != "strict":
+            if QMessageBox.question(
+                self, "Неточное совпадение",
+                "Файлы найдены не по полному содержимому и могут различаться. Продолжить?",
+            ) != QMessageBox.Yes:
+                return
 
         bkp = None
         if act == "backup":
@@ -791,7 +810,8 @@ class ScanTab(QWidget):
         adapted_groups = [DummyGroup(o, t) for o, t in groups_to_process]
 
         self.apply_worker = ApplyWorker(
-            adapted_groups, act, bkp, Path(self.path_edit.text()), dry
+            adapted_groups, act, bkp, Path(self.path_edit.text()), dry,
+            mode=self._scan_mode, snapshots=self._scan_snapshots,
         )
         self.apply_worker.progress.connect(
             lambda cur, tot: self.progress.setValue(int(100 * cur / tot))
@@ -808,8 +828,13 @@ class ScanTab(QWidget):
         if hasattr(main_win, "stop_tray_spinner"):
             main_win.stop_tray_spinner()
 
-        if not self.dry_run:
-            self._populate(self.last_result, keep_orig=True)
+        if not self.apply_worker.dry_run:
+            remaining = {}
+            for key, paths in self._collect_results().items():
+                existing = [p for p in paths if p.exists()]
+                if len(existing) > 1:
+                    remaining[key] = existing
+            self._populate(remaining, keep_orig=True)
 
         self._update_selection_status()
         msg = f"Успешно обработано: {total_ok}"
@@ -819,26 +844,31 @@ class ScanTab(QWidget):
                 msg += f"\n  {p}: {e}"
         QMessageBox.information(self, "Готово", msg)
 
-    def _get_sess(self):
-        result = {}
+    def _collect_results(self):
+        # Данные, а не лениво создаваемые строки дерева, являются источником истины.
+        result = {key: list(paths) for key, paths in self.last_result.items()}
         root = self.model.invisibleRootItem()
         for i in range(root.rowCount()):
             cat = root.child(i)
             for j in range(cat.rowCount()):
                 grp = cat.child(j)
-                orig = None
-                paths = []
-                for k in range(grp.rowCount()):
-                    f = grp.child(k)
-                    paths.append(f.path)
-                    if f.data(ROLE_IS_ORIGINAL):
-                        orig = f.path
+                key = getattr(grp, "hash_key", None)
+                if key is None:
+                    continue
+                paths = [grp.child(k).path for k in range(grp.rowCount())]
+                orig = next((grp.child(k).path for k in range(grp.rowCount())
+                             if grp.child(k).data(ROLE_IS_ORIGINAL)), None)
                 if orig and len(paths) > 1:
-                    result[str(orig)] = [orig] + [
-                        p for p in paths if p != orig
-                    ]
+                    result[key] = [orig] + [p for p in paths if p != orig]
+        return result
+
+    def _get_sess(self):
+        filters = self.filter_panel.as_dict()
+        filters["scan_mode"] = self._scan_mode
+        filters["file_snapshots"] = self._scan_snapshots
         return build_session_from_groups(
-            result, self.path_edit.text(), self.filter_panel.as_dict()
+            self._collect_results(), self.path_edit.text(), filters,
+            empty_hash_keys={EMPTY_FILE_HASH},
         )
 
     def _save_sess(self):
@@ -850,16 +880,23 @@ class ScanTab(QWidget):
         if p:
             save_session(self._get_sess(), Path(p))
 
+    def _restore_session_data(self, session):
+        self._scan_mode = session.filters.get("scan_mode")
+        self._scan_snapshots = session.filters.get("file_snapshots")
+        self.path_edit.setText(session.root_scan_dir)
+        result = {}
+        for group in session.groups:
+            entries = [f for f in group.files if Path(f.path).exists()]
+            entries.sort(key=lambda f: not f.is_original)
+            if len(entries) > 1:
+                result[group.hash_key] = [Path(f.path) for f in entries]
+        return result
+
     def _load_sess(self):
         p, _ = QFileDialog.getOpenFileName(self, "Сессия", "", "*.json")
         if p:
             s = load_session(Path(p))
-            res = {}
-            for g in s.groups:
-                ex = [Path(f.path) for f in g.files if Path(f.path).exists()]
-                if len(ex) > 1:
-                    res[g.hash_key] = ex
-            self._populate(res, True)
+            self._populate(self._restore_session_data(s), True)
 
     def _exp_csv(self):
         p, _ = QFileDialog.getSaveFileName(self, "CSV", "dups.csv", "*.csv")

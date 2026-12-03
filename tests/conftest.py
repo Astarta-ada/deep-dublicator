@@ -9,8 +9,19 @@ import logging
 # Добавляем корень проекта в sys.path, чтобы импорты работали
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QSettings, QStandardPaths
 from PySide6.QtWidgets import QApplication
+
+# Опциональная изоляция до импорта модулей приложения во время сбора тестов.
+_test_dir = os.environ.get("DEEP_DUPLICATOR_TEST_DIR")
+if _test_dir:
+    from unittest.mock import patch
+
+    QSettings.setDefaultFormat(QSettings.IniFormat)
+    QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, _test_dir)
+    QSettings.setPath(QSettings.IniFormat, QSettings.SystemScope, _test_dir)
+    _paths_patch = patch.object(QStandardPaths, "writableLocation", return_value=_test_dir)
+    _paths_patch.start()
 
 
 @pytest.fixture(scope="session", autouse=True)

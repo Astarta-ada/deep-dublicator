@@ -156,13 +156,16 @@ class ApplyWorker(QThread):
     progress = Signal(int, int)
     finished_ok = Signal(int, list)
 
-    def __init__(self, groups, action, backup_dir, base_root, dry_run):
+    def __init__(self, groups, action, backup_dir, base_root, dry_run,
+                 mode="strict", snapshots=None):
         super().__init__()
         self.groups = groups
         self.action = action
         self.backup_dir = backup_dir
         self.base_root = base_root
         self.dry_run = dry_run
+        self.mode = mode
+        self.snapshots = snapshots
 
     def run(self):
         total_ok = 0
@@ -176,7 +179,10 @@ class ApplyWorker(QThread):
                 continue
 
             if self.action == "rename":
-                a, b = rename_duplicates(o, targets, self.dry_run)
+                a, b = rename_duplicates(
+                    o, targets, self.dry_run, mode=self.mode,
+                    snapshots=self.snapshots,
+                )
             else:
                 a, b = apply_action_to_group(
                     o,
@@ -185,6 +191,8 @@ class ApplyWorker(QThread):
                     self.backup_dir,
                     self.base_root,
                     self.dry_run,
+                    mode=self.mode,
+                    snapshots=self.snapshots,
                 )
 
             total_ok += a
