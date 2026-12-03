@@ -4,6 +4,7 @@ import os
 import sys
 import time
 import logging
+import threading
 from pathlib import Path
 from datetime import datetime
 from PySide6.QtCore import (
@@ -163,10 +164,11 @@ class ApplyWorker(QThread):
 
     progress = Signal(int, int)
     warning = Signal(str)
+    confirmation_required = Signal(str)
     finished_ok = Signal(int, list)
 
     def __init__(self, groups, action, backup_dir, base_root, dry_run,
-                 mode="strict", snapshots=None):
+                 mode="strict", snapshots=None, interactive_warnings=False):
         super().__init__()
         self.groups = groups
         self.action = action
@@ -175,6 +177,30 @@ class ApplyWorker(QThread):
         self.dry_run = dry_run
         self.mode = mode
         self.snapshots = snapshots
+        self.interactive_warnings = interactive_warnings
+        self._warning_event = threading.Event()
+        self._warning_approved = False
+        self._cancelled = False
+
+    def respond_preflight(self, approved):
+        self._warning_approved = bool(approved) and not self._cancelled
+        self._warning_event.set()
+
+    def cancel(self):
+        self._cancelled = True
+        self._warning_approved = False
+        self._warning_event.set()
+
+    def _confirm_warnings(self, target, warnings):
+        if not self.interactive_warnings or self._cancelled:
+            return False
+        self._warning_approved = False
+        self._warning_event.clear()
+        if self._cancelled:
+            return False
+        self.confirmation_required.emit(f"{target}:\n" + "\n".join(warnings))
+        # При отключённом интерфейсе операция не должна зависнуть навсегда.
+        return self._warning_event.wait(120) and self._warning_approved and not self._cancelled
 
     def run(self):
         total_ok = 0
@@ -188,9 +214,21 @@ class ApplyWorker(QThread):
                 continue
 
             for index, target in enumerate(targets, 1):
+                if self._cancelled:
+                    break
                 try:
-                    for message in preflight_action(target, self.action, self.backup_dir):
+                    warnings = preflight_action(target, self.action, self.backup_dir)
+                    for message in warnings:
                         self.warning.emit(f"{target}: {message}")
+                    if warnings and not self.dry_run:
+                        if not self._confirm_warnings(target, warnings):
+                            raise PermissionError("Операция пропущена: предварительная проверка неполная")
+                        # Пока пользователь отвечал, права или состояние файла могли измениться.
+                        current_warnings = preflight_action(target, self.action, self.backup_dir)
+                        if any(message not in warnings for message in current_warnings):
+                            raise PermissionError("Условия проверки изменились; повторите операцию")
+                    if self._cancelled:
+                        break
                     if self.mode == "broken_links":
                         if self.action != "delete":
                             raise ValueError("Для битых ссылок выберите удаление с восстановлением через историю")

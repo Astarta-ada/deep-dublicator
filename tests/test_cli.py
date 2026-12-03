@@ -237,6 +237,47 @@ def test_cli_apply_action_confirm_yes(
     assert mock_apply.called
 
 
+def test_cli_does_not_apply_after_preflight_warning_declined(
+    mock_cli_env, mocker, tmp_path, monkeypatch
+):
+    f1, f2 = tmp_path / "f1.txt", tmp_path / "f2.txt"
+    f1.write_text("data")
+    f2.write_text("data")
+    mocker.patch("cli.cli.find_duplicates", return_value={"hash": [f1, f2]})
+    mocker.patch("cli.cli.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("cli.cli.apply_action_to_group")
+    answers = iter(["yes", "no"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert run([str(mock_cli_env), "--apply", "delete"]) == 0
+    apply.assert_not_called()
+
+
+def test_cli_yes_confirms_preflight_warnings(mock_cli_env, mocker, tmp_path, monkeypatch):
+    f1, f2 = tmp_path / "f1.txt", tmp_path / "f2.txt"
+    f1.write_text("data")
+    f2.write_text("data")
+    mocker.patch("cli.cli.find_duplicates", return_value={"hash": [f1, f2]})
+    mocker.patch("cli.cli.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("cli.cli.apply_action_to_group", return_value=(1, []))
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("не должно быть запроса"))
+    assert run([str(mock_cli_env), "--apply", "delete", "--yes"]) == 0
+    apply.assert_called_once()
+
+
+def test_cli_dry_run_does_not_prompt_for_preflight_warning(
+    mock_cli_env, mocker, tmp_path, monkeypatch
+):
+    f1, f2 = tmp_path / "f1.txt", tmp_path / "f2.txt"
+    f1.write_text("data")
+    f2.write_text("data")
+    mocker.patch("cli.cli.find_duplicates", return_value={"hash": [f1, f2]})
+    mocker.patch("cli.cli.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("cli.cli.apply_action_to_group", return_value=(1, []))
+    monkeypatch.setattr("builtins.input", lambda _: pytest.fail("не должно быть запроса"))
+    assert run([str(mock_cli_env), "--apply", "delete", "--dry-run"]) == 0
+    assert apply.call_args.kwargs["dry_run"] is True
+
+
 def test_cli_progress_cb_accepts_four_args(
     mock_cli_env, mocker, capsys, tmp_path
 ):

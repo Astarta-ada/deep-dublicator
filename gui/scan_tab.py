@@ -110,11 +110,11 @@ class ScanTab(QWidget):
         top = QHBoxLayout()
         self.path_edit = QLineEdit()
         self.path_edit.setPlaceholderText(
-            "Директория для поиска или перетащите папку сюда…"
+            self.tr("Директория для поиска или перетащите папку сюда…")
         )
-        top.addWidget(QLabel("Папка:"))
+        top.addWidget(QLabel(self.tr("Папка:")))
         top.addWidget(self.path_edit, 1)
-        browse_btn = QPushButton("Обзор…")
+        browse_btn = QPushButton(self.tr("Обзор…"))
         browse_btn.clicked.connect(self._browse)
         top.addWidget(browse_btn)
         settings.addLayout(top)
@@ -122,9 +122,9 @@ class ScanTab(QWidget):
         self.extra_roots.setMaximumHeight(90)
         settings.addWidget(self.extra_roots)
         root_buttons = QHBoxLayout()
-        add_root = QPushButton("Добавить папку…")
+        add_root = QPushButton(self.tr("Добавить папку…"))
         add_root.clicked.connect(self._add_root)
-        remove_root = QPushButton("Убрать выбранную папку")
+        remove_root = QPushButton(self.tr("Убрать выбранную папку"))
         remove_root.clicked.connect(self._remove_root)
         root_buttons.addWidget(add_root)
         root_buttons.addWidget(remove_root)
@@ -205,14 +205,14 @@ class ScanTab(QWidget):
         settings.addWidget(self.filter_panel)
         profiles_row = QHBoxLayout()
         self.profile_combo = QComboBox()
-        self.profile_combo.addItem("Выберите профиль", "")
+        self.profile_combo.addItem(self.tr("Выберите профиль"), "")
         for name in sorted(user_settings.get_scan_profiles()):
             self.profile_combo.addItem(name, name)
-        save_profile = QPushButton("Сохранить профиль…")
+        save_profile = QPushButton(self.tr("Сохранить профиль…"))
         save_profile.clicked.connect(self._save_profile)
-        load_profile = QPushButton("Загрузить профиль")
+        load_profile = QPushButton(self.tr("Загрузить профиль"))
         load_profile.clicked.connect(self._load_profile)
-        delete_profile = QPushButton("Удалить профиль")
+        delete_profile = QPushButton(self.tr("Удалить профиль"))
         delete_profile.clicked.connect(self._delete_profile)
         profiles_row.addWidget(self.profile_combo)
         profiles_row.addWidget(save_profile)
@@ -398,7 +398,8 @@ class ScanTab(QWidget):
         profile = self.filter_panel.as_dict()
         profile.update({"recursive": self.rec_cb.isChecked(), "cache": self.cache_cb.isChecked(),
                         "mode": self.mode_combo.currentData(), "algorithm": self.algorithm_combo.currentData(),
-                        "globs": self.glob_edit.text(), "phash": self.phash_slider.value()})
+                        "globs": self.glob_edit.text(), "phash": self.phash_slider.value(),
+                        "target_file": self.target_file_edit.text()})
         user_settings.save_scan_profile(name, profile)
         if self.profile_combo.findData(name) < 0:
             self.profile_combo.addItem(name, name)
@@ -425,6 +426,8 @@ class ScanTab(QWidget):
                     raise ValueError(key)
             if not isinstance(profile.get("globs", ""), str):
                 raise ValueError("globs")
+            if not isinstance(profile.get("target_file", ""), str):
+                raise ValueError("target_file")
             combo_values = []
             for combo, key in ((self.mode_combo, "mode"), (self.algorithm_combo, "algorithm")):
                 idx = combo.findData(profile.get(key))
@@ -445,6 +448,7 @@ class ScanTab(QWidget):
                 combo.setCurrentIndex(idx)
         self.glob_edit.setText(profile.get("globs", ""))
         self.phash_slider.setValue(phash)
+        self.target_file_edit.setText(profile.get("target_file", ""))
 
     def _delete_profile(self):
         name = self.profile_combo.currentData()
@@ -950,14 +954,24 @@ class ScanTab(QWidget):
         self.apply_worker = ApplyWorker(
             adapted_groups, act, bkp, backup_root, dry,
             mode=self._scan_mode, snapshots=self._scan_snapshots,
+            interactive_warnings=True,
         )
         self._preflight_warnings = []
         self.apply_worker.warning.connect(self._preflight_warnings.append)
+        self.apply_worker.confirmation_required.connect(self._confirm_preflight_warning)
         self.apply_worker.progress.connect(
             lambda cur, tot: self.progress.setValue(int(100 * cur / tot))
         )
         self.apply_worker.finished_ok.connect(self._on_apply_finished)
         self.apply_worker.start()
+
+    def _confirm_preflight_warning(self, warning):
+        answer = QMessageBox.question(
+            self, "Неполная предварительная проверка",
+            f"{warning}\n\nПродолжить обработку этого файла?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        self.apply_worker.respond_preflight(answer == QMessageBox.Yes)
 
     def _on_apply_finished(self, total_ok, errors):
         self.progress.hide()

@@ -264,6 +264,7 @@ class MainWindow(QMainWindow):
 
             apply_worker = getattr(self.scan_tab, "apply_worker", None)
             if apply_worker and apply_worker.isRunning():
+                apply_worker.cancel()
                 apply_worker.wait(2000)
 
         self.settings.setValue("window/geometry", self.saveGeometry())

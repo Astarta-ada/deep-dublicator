@@ -63,9 +63,113 @@ def test_worker_progress_counts_files_after_failure(mocker):
     assert apply.call_args.args[5] is True
 
 
+def test_worker_does_not_apply_without_warning_confirmation(mocker):
+    group = MagicMock()
+    group.selected_count.return_value = 1
+    group.get_selection.return_value = (Path("original"), [Path("target")])
+    mocker.patch("core.workers.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("core.workers.apply_action_to_group", return_value=(1, []))
+    worker = ApplyWorker([group], "delete", None, None, False, interactive_warnings=True)
+    worker.confirmation_required.connect(lambda _: worker.respond_preflight(False))
+    worker.finished_ok = MagicMock()
+    worker.run()
+    apply.assert_not_called()
+    assert worker.finished_ok.emit.call_args.args[0] == 0
+    assert worker.finished_ok.emit.call_args.args[1]
+
+
+def test_worker_applies_only_after_warning_confirmation(mocker):
+    group = MagicMock()
+    group.selected_count.return_value = 1
+    group.get_selection.return_value = (Path("original"), [Path("target")])
+    mocker.patch("core.workers.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("core.workers.apply_action_to_group", return_value=(1, []))
+    worker = ApplyWorker([group], "delete", None, None, False, interactive_warnings=True)
+    worker.confirmation_required.connect(lambda _: worker.respond_preflight(True))
+    worker.run()
+    apply.assert_called_once()
+
+
+def test_worker_confirmation_is_delivered_to_gui_thread(qtbot, mocker):
+    group = MagicMock()
+    group.selected_count.return_value = 1
+    group.get_selection.return_value = (Path("original"), [Path("target")])
+    mocker.patch("core.workers.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("core.workers.apply_action_to_group", return_value=(1, []))
+    worker = ApplyWorker([group], "delete", None, None, False, interactive_warnings=True)
+    decisions = []
+
+    def confirm(message):
+        decisions.append(message)
+        assert not apply.called
+        worker.respond_preflight(True)
+
+    worker.confirmation_required.connect(confirm)
+    with qtbot.waitSignal(worker.finished_ok, timeout=3000):
+        worker.start()
+    assert worker.wait(3000)
+    assert len(decisions) == 1
+    apply.assert_called_once()
+
+
+def test_worker_rechecks_preflight_after_user_confirmation(mocker):
+    group = MagicMock()
+    group.selected_count.return_value = 1
+    group.get_selection.return_value = (Path("original"), [Path("target")])
+    mocker.patch("core.workers.preflight_action", side_effect=[
+        ["проверка недоступна"], PermissionError("файл открыт")
+    ])
+    apply = mocker.patch("core.workers.apply_action_to_group")
+    worker = ApplyWorker([group], "delete", None, None, False, interactive_warnings=True)
+    worker.confirmation_required.connect(lambda _: worker.respond_preflight(True))
+    worker.finished_ok = MagicMock()
+    worker.run()
+    apply.assert_not_called()
+    assert worker.finished_ok.emit.call_args.args[1]
+
+
+def test_worker_cancel_unblocks_warning_confirmation(qtbot, mocker):
+    group = MagicMock()
+    group.selected_count.return_value = 1
+    group.get_selection.return_value = (Path("original"), [Path("target")])
+    mocker.patch("core.workers.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("core.workers.apply_action_to_group")
+    worker = ApplyWorker([group], "delete", None, None, False, interactive_warnings=True)
+    worker.confirmation_required.connect(lambda _: worker.cancel())
+    with qtbot.waitSignal(worker.finished_ok, timeout=3000):
+        worker.start()
+    assert worker.wait(3000)
+    apply.assert_not_called()
+
+
+def test_worker_defaults_to_skipping_unconfirmed_warnings(mocker):
+    group = MagicMock()
+    group.selected_count.return_value = 1
+    group.get_selection.return_value = (Path("original"), [Path("target")])
+    mocker.patch("core.workers.preflight_action", return_value=["проверка недоступна"])
+    apply = mocker.patch("core.workers.apply_action_to_group")
+    worker = ApplyWorker([group], "delete", None, None, False)
+    worker.run()
+    apply.assert_not_called()
+
+
 def test_profile_invalid_values_do_not_partially_modify_ui(qtbot, mocker):
     mocker.patch("gui.scan_tab.user_settings.get_scan_profiles", return_value={
         "broken": {"extensions": ["jpg"], "min_size": "bad"}
+    })
+    tab = ScanTab()
+    qtbot.addWidget(tab)
+    tab.filter_panel.ext_edit.setText("png")
+    tab.profile_combo.setCurrentIndex(tab.profile_combo.findData("broken"))
+    warning = mocker.patch("gui.scan_tab.QMessageBox.warning")
+    tab._load_profile()
+    warning.assert_called_once()
+    assert tab.filter_panel.ext_edit.text() == "png"
+
+
+def test_profile_rejects_invalid_target_file_without_partial_changes(qtbot, mocker):
+    mocker.patch("gui.scan_tab.user_settings.get_scan_profiles", return_value={
+        "broken": {"extensions": ["jpg"], "target_file": ["not", "a", "path"]}
     })
     tab = ScanTab()
     qtbot.addWidget(tab)
@@ -88,10 +192,16 @@ def test_profile_save_load_delete(qtbot, mocker):
     tab = ScanTab()
     qtbot.addWidget(tab)
     tab.filter_panel.ext_edit.setText("jpg,png")
+    tab.mode_combo.setCurrentIndex(tab.mode_combo.findData("links"))
+    tab.target_file_edit.setText("/some/target.jpg")
     tab._save_profile()
     tab.filter_panel.ext_edit.clear()
+    tab.target_file_edit.clear()
+    tab.mode_combo.setCurrentIndex(tab.mode_combo.findData("strict"))
     tab._load_profile()
     assert tab.filter_panel.get_extensions() == {".jpg", ".png"}
+    assert tab.mode_combo.currentData() == "links"
+    assert tab.target_file_edit.text() == "/some/target.jpg"
     tab._delete_profile()
     assert profiles == {}
 

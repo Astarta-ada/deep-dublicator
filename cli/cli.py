@@ -236,8 +236,20 @@ def run(argv):
             original = paths[0]
             for target in paths[1:]:
                 try:
-                    for warning in preflight_action(target, args.apply):
+                    warnings = preflight_action(target, args.apply)
+                    for warning in warnings:
                         print(f"  Предупреждение: {target}: {warning}", file=sys.stderr)
+                    if warnings and not args.dry_run and not args.yes:
+                        try:
+                            answer = input("Проверка неполная. Обработать этот файл? (yes/no): ").strip().lower()
+                        except (EOFError, KeyboardInterrupt):
+                            print("\nОтменено.", file=sys.stderr)
+                            return 130
+                        if answer not in ("yes", "y"):
+                            raise PermissionError("Операция пропущена: предварительная проверка неполная")
+                        current_warnings = preflight_action(target, args.apply)
+                        if any(message not in warnings for message in current_warnings):
+                            raise PermissionError("Условия проверки изменились; повторите операцию")
                     ok, errors = apply_action_to_group(
                         original, [target], args.apply, dry_run=args.dry_run,
                         mode="strict", snapshots=snapshots,

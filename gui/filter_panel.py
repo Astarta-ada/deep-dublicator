@@ -24,7 +24,8 @@ class FilterPanel(QGroupBox):
     }
 
     def __init__(self, parent=None):
-        super().__init__("Фильтры", parent)
+        super().__init__(parent)
+        self.setTitle(self.tr("Фильтры"))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 12)
         layout.setSpacing(8)
@@ -32,19 +33,19 @@ class FilterPanel(QGroupBox):
         # --- Пресеты + расширения
         row1 = QHBoxLayout()
         self.preset_combo = QComboBox()
-        self.preset_combo.addItem("— выбрать пресет —")
+        self.preset_combo.addItem(self.tr("— выбрать пресет —"))
         for name in self.PRESET_GROUPS:
             self.preset_combo.addItem(name)
         self.preset_combo.currentTextChanged.connect(self._apply_preset)
-        row1.addWidget(QLabel("Пресет:"))
+        row1.addWidget(QLabel(self.tr("Пресет:")))
         row1.addWidget(self.preset_combo)
         row1.addStretch()
         layout.addLayout(row1)
 
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("Расширения:"))
+        row2.addWidget(QLabel(self.tr("Расширения:")))
         self.ext_edit = QLineEdit()
-        self.ext_edit.setPlaceholderText(".jpg, .png (пусто = все файлы)")
+        self.ext_edit.setPlaceholderText(self.tr(".jpg, .png (пусто = все файлы)"))
         row2.addWidget(self.ext_edit, 1)
         layout.addLayout(row2)
 
@@ -61,9 +62,9 @@ class FilterPanel(QGroupBox):
         self.max_size_spin.setSpecialValueText("∞")
         self.max_size_spin.setSuffix(" Б")
 
-        row3.addWidget(QLabel("Мин. размер:"))
+        row3.addWidget(QLabel(self.tr("Мин. размер:")))
         row3.addWidget(self.min_size_spin)
-        row3.addWidget(QLabel("Макс. размер:"))
+        row3.addWidget(QLabel(self.tr("Макс. размер:")))
         row3.addWidget(self.max_size_spin)
         row3.addStretch()
         layout.addLayout(row3)
@@ -71,10 +72,10 @@ class FilterPanel(QGroupBox):
         # --- Особые режимы
         row4 = QHBoxLayout()
         self.include_empty_cb = QCheckBox(
-            "Искать пустые файлы отдельной группой"
+            self.tr("Искать пустые файлы отдельной группой")
         )
         self.include_empty_cb.setToolTip(
-            "Все пустые файлы будут собраны в одну группу для массовой обработки"
+            self.tr("Все пустые файлы будут собраны в одну группу для массовой обработки")
         )
         row4.addWidget(self.include_empty_cb)
         row4.addStretch()

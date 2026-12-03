@@ -291,6 +291,13 @@ def test_apply_success(scan_tab, mocker):
     assert mock_worker.called
 
 
+def test_preflight_warning_requests_confirmation(scan_tab, mocker):
+    question = mocker.patch("gui.scan_tab.QMessageBox.question", return_value=QMessageBox.No)
+    scan_tab._confirm_preflight_warning("Недостаточно прав для проверки")
+    question.assert_called_once()
+    scan_tab.apply_worker.respond_preflight.assert_called_once_with(False)
+
+
 def test_on_apply_finished(scan_tab, mocker):
     mocker.patch("gui.scan_tab.ScanTab._populate")
     mock_info = mocker.patch("gui.scan_tab.QMessageBox.information")

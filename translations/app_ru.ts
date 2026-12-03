@@ -22,6 +22,15 @@
 </context>
 <context>
     <name>ScanTab</name>
+    <message><source>Директория для поиска или перетащите папку сюда…</source><translation type="unfinished"></translation></message>
+    <message><source>Папка:</source><translation type="unfinished"></translation></message>
+    <message><source>Обзор…</source><translation type="unfinished"></translation></message>
+    <message><source>Добавить папку…</source><translation type="unfinished"></translation></message>
+    <message><source>Убрать выбранную папку</source><translation type="unfinished"></translation></message>
+    <message><source>Выберите профиль</source><translation type="unfinished"></translation></message>
+    <message><source>Сохранить профиль…</source><translation type="unfinished"></translation></message>
+    <message><source>Загрузить профиль</source><translation type="unfinished"></translation></message>
+    <message><source>Удалить профиль</source><translation type="unfinished"></translation></message>
     <message><source>Точные дубликаты (Хеш)</source><translation type="unfinished"></translation></message>
     <message><source>Похожие фото (pHash)</source><translation type="unfinished"></translation></message>
     <message><source>Похожие видео</source><translation type="unfinished"></translation></message>
@@ -37,5 +46,17 @@
     <message><source>Заменить хардлинком</source><translation type="unfinished"></translation></message>
     <message><source>Переместить в бэкап…</source><translation type="unfinished"></translation></message>
     <message><source>Переименовать копии</source><translation type="unfinished"></translation></message>
+</context>
+<context>
+    <name>FilterPanel</name>
+    <message><source>Фильтры</source><translation type="unfinished"></translation></message>
+    <message><source>— выбрать пресет —</source><translation type="unfinished"></translation></message>
+    <message><source>Пресет:</source><translation type="unfinished"></translation></message>
+    <message><source>Расширения:</source><translation type="unfinished"></translation></message>
+    <message><source>.jpg, .png (пусто = все файлы)</source><translation type="unfinished"></translation></message>
+    <message><source>Мин. размер:</source><translation type="unfinished"></translation></message>
+    <message><source>Макс. размер:</source><translation type="unfinished"></translation></message>
+    <message><source>Искать пустые файлы отдельной группой</source><translation type="unfinished"></translation></message>
+    <message><source>Все пустые файлы будут собраны в одну группу для массовой обработки</source><translation type="unfinished"></translation></message>
 </context>
 </TS>

@@ -123,26 +123,14 @@ def scan_directory(
 
 
 def normalize_roots(roots: Iterable[Path], recursive: bool = True) -> list[Path]:
-    """Нормализует пути и исключает повторный обход пересекающихся корней."""
+    """Нормализует корни и убирает повторы, сохраняя явно выбранные вложенные."""
     unique = {}
     for root in roots:
-        # Разные записи корневой папки (включая симлинки) не должны
-        # заставлять повторно обрабатывать один и тот же файл.
         path = Path(os.path.realpath(os.path.abspath(root)))
         unique.setdefault(os.path.normcase(str(path)), path)
-    if not recursive:
-        return list(unique.values())
-    ordered = sorted(unique.values(), key=lambda p: len(p.parts))
-    result = []
-    keys = []
-    for path in ordered:
-        key = os.path.normcase(str(path))
-        if any(os.path.commonpath([key, parent]) == parent for parent in keys
-               if os.path.splitdrive(key)[0] == os.path.splitdrive(parent)[0]):
-            continue
-        result.append(path)
-        keys.append(key)
-    return result
+    # Вложенный корень нельзя отбрасывать: родительский обход может исключать
+    # его по имени или маске. Повторные файлы устраняются в scan_directories.
+    return list(unique.values())
 
 
 def scan_directories(roots: Iterable[Path], **kwargs) -> Iterable[Path]:

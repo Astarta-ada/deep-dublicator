@@ -17,6 +17,23 @@ def test_overlapping_roots_only_scan_once(tmp_path):
     assert list(scan_directories([sub, tmp_path, sub])) == [file]
 
 
+def test_explicit_nested_root_is_scanned_even_when_parent_excludes_it(tmp_path):
+    nested = tmp_path / ".venv"
+    nested.mkdir()
+    file = nested / "inside.txt"
+    file.write_text("data")
+    assert list(scan_directories([tmp_path, nested])) == [file]
+    assert list(scan_directories([nested, tmp_path])) == [file]
+
+
+def test_explicit_nested_root_is_scanned_even_when_excluded_by_glob(tmp_path):
+    nested = tmp_path / "skip-dir"
+    nested.mkdir()
+    file = nested / "inside.txt"
+    file.write_text("data")
+    assert list(scan_directories([tmp_path, nested], exclude_globs=["skip*"])) == [file]
+
+
 def test_root_alias_is_not_scanned_twice(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
@@ -45,6 +62,15 @@ def test_cli_searches_across_roots(tmp_path, capsys):
     (left / "a").write_text("same")
     (right / "b").write_text("same")
     assert run(["--path", str(left), "--path", str(right), "--no-cache"]) == 0
+    assert "Групп: 1" in capsys.readouterr().out
+
+
+def test_cli_includes_explicit_excluded_nested_root(tmp_path, capsys):
+    nested = tmp_path / ".venv"
+    nested.mkdir()
+    (tmp_path / "outside.txt").write_text("same")
+    (nested / "inside.txt").write_text("same")
+    assert run([str(tmp_path), "--path", str(nested), "--no-cache"]) == 0
     assert "Групп: 1" in capsys.readouterr().out
 
 
